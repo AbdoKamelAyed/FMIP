@@ -1,0 +1,6 @@
+{
+  "name": "FMIP — Financial Market Intelligence Platform",
+  "description": "Integrated Financial Market Monitoring, Quantitative Analysis, Statistical Research, Forecasting, Portfolio Risk & AI Intelligence Platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

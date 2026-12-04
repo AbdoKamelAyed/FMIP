@@ -1,0 +1,342 @@
+{
+  "entities": {
+    "UserPreference": {
+      "title": "UserPreference",
+      "description": "User interface and terminal preferences stored without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "ar"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "viewMode": {
+          "type": "string",
+          "enum": ["executive", "research"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["EGP", "USD"]
+        },
+        "defaultSymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[A-Za-z0-9._\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "language",
+        "theme",
+        "viewMode",
+        "currency",
+        "defaultSymbol",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Watchlist": {
+      "title": "Watchlist",
+      "description": "User-curated market instrument watchlist.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "symbols": {
+          "type": "array",
+          "description": "Bounded list of ticker symbols (max 50)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "name", "symbols", "createdAt", "updatedAt"]
+    },
+    "Portfolio": {
+      "title": "Portfolio",
+      "description": "User investment tracking portfolio.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "baseCurrency": {
+          "type": "string",
+          "enum": ["EGP", "USD"]
+        },
+        "cashBalance": {
+          "type": "number"
+        },
+        "benchmarkSymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[A-Za-z0-9._\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "baseCurrency",
+        "cashBalance",
+        "benchmarkSymbol",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortfolioTransaction": {
+      "title": "PortfolioTransaction",
+      "description": "Buy, sell, or dividend transaction belonging to a user portfolio.",
+      "type": "object",
+      "properties": {
+        "portfolioId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[A-Za-z0-9._\\-]+$"
+        },
+        "side": {
+          "type": "string",
+          "enum": ["BUY", "SELL", "DIVIDEND"]
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "fees": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["EGP", "USD"]
+        },
+        "executedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "portfolioId",
+        "userId",
+        "symbol",
+        "side",
+        "quantity",
+        "price",
+        "fees",
+        "currency",
+        "executedAt",
+        "notes",
+        "createdAt"
+      ]
+    },
+    "SavedScan": {
+      "title": "SavedScan",
+      "description": "Saved multi-condition market scanner preset.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "universe": {
+          "type": "string",
+          "enum": ["ALL", "EGX30", "EGX70", "SHARIAH"]
+        },
+        "sector": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "minChangePct": {
+          "type": "number"
+        },
+        "maxPe": {
+          "type": "number"
+        },
+        "minRelVol": {
+          "type": "number"
+        },
+        "aboveEma50": {
+          "type": "boolean"
+        },
+        "aboveEma200": {
+          "type": "boolean"
+        },
+        "minYieldPct": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "universe",
+        "sector",
+        "minChangePct",
+        "maxPe",
+        "minRelVol",
+        "aboveEma50",
+        "aboveEma200",
+        "minYieldPct",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AnalyticalReport": {
+      "title": "AnalyticalReport",
+      "description": "Saved user-generated research report snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "reportType": {
+          "type": "string",
+          "enum": [
+            "DAILY_MARKET",
+            "COMPANY_RESEARCH",
+            "SECTOR",
+            "ECONOMIC",
+            "TECHNICAL",
+            "PORTFOLIO",
+            "RISK"
+          ]
+        },
+        "symbol": {
+          "type": "string",
+          "maxLength": 24,
+          "pattern": "^[A-Za-z0-9._\\-]*$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "reportType", "symbol", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Per-user preferences document, strictly readable and writable only by the owner."
+    },
+    "/watchlists/{watchlistId}": {
+      "schema": { "$ref": "#/entities/Watchlist" },
+      "description": "User watchlists containing bounded symbol lists."
+    },
+    "/portfolios/{portfolioId}": {
+      "schema": { "$ref": "#/entities/Portfolio" },
+      "description": "User portfolio headers."
+    },
+    "/portfolios/{portfolioId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PortfolioTransaction" },
+      "description": "Portfolio transaction ledger scoped under parent portfolio."
+    },
+    "/savedScans/{scanId}": {
+      "schema": { "$ref": "#/entities/SavedScan" },
+      "description": "Saved market scanner presets owned by a user."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AnalyticalReport" },
+      "description": "Generated research and risk report snapshots."
+    }
+  }
+}

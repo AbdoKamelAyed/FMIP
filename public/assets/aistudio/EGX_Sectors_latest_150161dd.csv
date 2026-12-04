@@ -1,0 +1,16 @@
+﻿sector,leaderSymbol,stockCount,totalTurnoverEGP,weightedChange1dPct,weightedChange5dPct,advancers,decliners
+Basic Resources & Fertilizers,MFPC.EGX,20,2210854309.6299996,2.60,4.20,8,8
+Real Estate,CRST.EGX,51,2025316614.950999,-3.07,-0.89,15,30
+"Food, Beverages & Tobacco",EAST.EGX,27,1199650690.8799999,-0.93,2.92,7,17
+Non-Bank Financial Services,CCAP.EGX,47,1043965572.64452,-1.13,1.95,3,32
+Industrial Goods & Construction,ORAS.EGX,36,811630464.8419998,-0.56,4.30,4,22
+Healthcare & Pharma,AMES.EGX,19,367492966.72199994,-1.37,1.83,4,12
+"Telecom, Media & IT",ETEL.EGX,6,278320238.22560006,0.47,-4.11,3,2
+Banks,COMI.EGX,14,248055428.90354,-0.48,0.26,5,5
+Textiles & Durables,GTWL.EGX,9,247528743.70999998,-4.76,-5.87,0,5
+Energy & Support Services,AMOC.EGX,5,206853473.6285,1.44,2.97,4,0
+Other,KORA.EGX,7,93801907.30999999,-0.93,-1.30,2,3
+Education & Services,SCTS.EGX,5,89846104.41,1.86,10.47,2,3
+Travel & Leisure,SDTI.EGX,11,55290992.418,-3.21,9.09,0,6
+Shipping & Transportation,CSAG.EGX,5,51313430.14,-2.79,-2.68,2,2
+Funds & Diversified,EGREF.EGX,2,6149280.65,-2.43,0.50,0,2

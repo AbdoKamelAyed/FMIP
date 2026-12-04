@@ -1,0 +1,227 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check document for connection verification
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSymbol(sym) {
+      return sym is string && sym.size() >= 1 && sym.size() <= 24 && sym.matches('^[A-Za-z0-9._\\-]+$');
+    }
+
+    // Entity Validators (Validation Blueprints)
+    function isValidUserPreference(data) {
+      return data.keys().hasAll(['uid', 'language', 'theme', 'viewMode', 'currency', 'defaultSymbol', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'language', 'theme', 'viewMode', 'currency', 'defaultSymbol', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.language in ['en', 'ar']
+        && data.theme in ['dark', 'light']
+        && data.viewMode in ['executive', 'research']
+        && data.currency in ['EGP', 'USD']
+        && isValidSymbol(data.defaultSymbol)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchlist(data) {
+      return data.keys().hasAll(['userId', 'name', 'symbols', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'symbols', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.symbols is list && data.symbols.size() <= 50
+        && (data.symbols.size() == 0 || isValidSymbol(data.symbols[0]))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortfolio(data) {
+      return data.keys().hasAll(['userId', 'name', 'baseCurrency', 'cashBalance', 'benchmarkSymbol', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'baseCurrency', 'cashBalance', 'benchmarkSymbol', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.baseCurrency in ['EGP', 'USD']
+        && data.cashBalance is number && data.cashBalance >= 0 && data.cashBalance <= 1000000000000
+        && isValidSymbol(data.benchmarkSymbol)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortfolioTransaction(data, portfolioId) {
+      return data.keys().hasAll(['portfolioId', 'userId', 'symbol', 'side', 'quantity', 'price', 'fees', 'currency', 'executedAt', 'notes', 'createdAt'])
+        && data.keys().hasOnly(['portfolioId', 'userId', 'symbol', 'side', 'quantity', 'price', 'fees', 'currency', 'executedAt', 'notes', 'createdAt'])
+        && isValidId(data.portfolioId)
+        && data.portfolioId == portfolioId
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && isValidSymbol(data.symbol)
+        && data.side in ['BUY', 'SELL', 'DIVIDEND']
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000000
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.fees is number && data.fees >= 0 && data.fees <= 10000000
+        && data.currency in ['EGP', 'USD']
+        && data.executedAt is string && data.executedAt.size() == 10 && data.executedAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.notes is string && data.notes.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedScan(data) {
+      return data.keys().hasAll(['userId', 'name', 'universe', 'sector', 'minChangePct', 'maxPe', 'minRelVol', 'aboveEma50', 'aboveEma200', 'minYieldPct', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'name', 'universe', 'sector', 'minChangePct', 'maxPe', 'minRelVol', 'aboveEma50', 'aboveEma200', 'minYieldPct', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.universe in ['ALL', 'EGX30', 'EGX70', 'SHARIAH']
+        && data.sector is string && data.sector.size() <= 80
+        && data.minChangePct is number && data.minChangePct >= -100 && data.minChangePct <= 1000
+        && data.maxPe is number && data.maxPe >= 0 && data.maxPe <= 100000
+        && data.minRelVol is number && data.minRelVol >= 0 && data.minRelVol <= 10000
+        && data.aboveEma50 is bool
+        && data.aboveEma200 is bool
+        && data.minYieldPct is number && data.minYieldPct >= 0 && data.minYieldPct <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnalyticalReport(data) {
+      return data.keys().hasAll(['userId', 'title', 'reportType', 'symbol', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'title', 'reportType', 'symbol', 'summary', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.reportType in ['DAILY_MARKET', 'COMPANY_RESEARCH', 'SECTOR', 'ECONOMIC', 'TECHNICAL', 'PORTFOLIO', 'RISK']
+        && data.symbol is string && data.symbol.size() <= 24 && data.symbol.matches('^[A-Za-z0-9._\\-]*$')
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 4000
+        && data.createdAt is timestamp;
+    }
+
+    // 1. User Preferences (Owner-only, zero PII stored)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserPreference(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserPreference(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['language', 'theme', 'viewMode', 'currency', 'defaultSymbol', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    // 2. Watchlists
+    match /watchlists/{watchlistId} {
+      allow get: if isSignedIn() && isValidId(watchlistId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(watchlistId)
+        && isValidWatchlist(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(watchlistId)
+        && existing().userId == request.auth.uid
+        && isValidWatchlist(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'symbols', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(watchlistId) && existing().userId == request.auth.uid;
+    }
+
+    // 3. Portfolios & Transactions Subcollection (Master Gate)
+    match /portfolios/{portfolioId} {
+      allow get: if isSignedIn() && isValidId(portfolioId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(portfolioId)
+        && isValidPortfolio(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(portfolioId)
+        && existing().userId == request.auth.uid
+        && isValidPortfolio(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'baseCurrency', 'cashBalance', 'benchmarkSymbol', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(portfolioId) && existing().userId == request.auth.uid;
+
+      match /transactions/{txId} {
+        allow get: if isSignedIn() && isValidId(portfolioId) && isValidId(txId)
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.userId == request.auth.uid;
+        allow list: if isSignedIn() && existing().userId == request.auth.uid && existing().portfolioId == portfolioId;
+        allow create: if isSignedIn() && isValidId(portfolioId) && isValidId(txId)
+          && isValidPortfolioTransaction(incoming(), portfolioId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/portfolios/$(portfolioId))
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.userId == request.auth.uid;
+        allow update: if isSignedIn() && isValidId(portfolioId) && isValidId(txId)
+          && existing().userId == request.auth.uid
+          && isValidPortfolioTransaction(incoming(), portfolioId)
+          && incoming().userId == existing().userId
+          && incoming().portfolioId == existing().portfolioId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['symbol', 'side', 'quantity', 'price', 'fees', 'currency', 'executedAt', 'notes'])
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.userId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(portfolioId) && isValidId(txId)
+          && existing().userId == request.auth.uid
+          && get(/databases/$(database)/documents/portfolios/$(portfolioId)).data.userId == request.auth.uid;
+      }
+    }
+
+    // 4. Saved Market Scanner Presets
+    match /savedScans/{scanId} {
+      allow get: if isSignedIn() && isValidId(scanId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(scanId)
+        && isValidSavedScan(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(scanId)
+        && existing().userId == request.auth.uid
+        && isValidSavedScan(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'universe', 'sector', 'minChangePct', 'maxPe', 'minRelVol', 'aboveEma50', 'aboveEma200', 'minYieldPct', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(scanId) && existing().userId == request.auth.uid;
+    }
+
+    // 5. Analytical Reports
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(reportId)
+        && isValidAnalyticalReport(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
+    }
+  }
+}

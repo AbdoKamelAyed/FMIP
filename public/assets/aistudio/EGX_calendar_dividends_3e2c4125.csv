@@ -1,0 +1,89 @@
+﻿code,symbol,name,nameAr,sector,exDate,dividend,currency,paymentDate,closePrice,priceCurrency,yieldPct
+NIPH,NIPH.EGX,El-Nile Co. For Pharmaceuticals And Chemical Industries,,Basic Resources & Fertilizers,2026-11-25,0.5,EGP,,267.51,EGP,0.19
+DEIN,DEIN.EGX,Delta Insurance,الدلتا للتأمين,Non-Bank Financial Services,2026-11-25,2.455,EGP,,10.35,EGP,23.72
+ADCI,ADCI.EGX,Arab Pharmaceuticals,,Healthcare & Pharma,2026-11-25,10,EGP,,239.31,EGP,4.18
+BIOC,BIOC.EGX,Glaxo Smith Kline,جلاكسو سميثكلاين مصر,Healthcare & Pharma,2026-11-24,0.75,EGP,,369,EGP,0.2
+AXPH,AXPH.EGX,Alexandria Pharmaceuticals,الإسكندرية للأدوية والصناعات الكيماوية,Healthcare & Pharma,2026-11-24,80,EGP,,1309.16,EGP,6.11
+AFMC,AFMC.EGX,Alexandria Flour Mills,,"Food, Beverages & Tobacco",2026-11-22,0.6,EGP,,134.31,EGP,0.45
+CPCI,CPCI.EGX,Cairo Pharmaceuticals,القاهرة للأدوية والصناعات الكيماوية,Healthcare & Pharma,2026-11-18,22,EGP,,541.75,EGP,4.06
+ISMQ,ISMQ.EGX,Iron And Steel for Mines and Quarries,الحديد والصلب للمناجم والمحاجر,Basic Resources & Fertilizers,2026-11-17,0.35,EGP,,7.02,EGP,4.99
+EGAL,EGAL.EGX,Egypt Aluminum,مصر للألومنيوم,Basic Resources & Fertilizers,2026-11-17,16,EGP,,298.01,EGP,5.37
+POUL,POUL.EGX,Cairo Poultry,القاهرة للدواجن,"Food, Beverages & Tobacco",2026-11-16,1.9,EGP,,7.01,EGP,27.1
+ZEOT,ZEOT.EGX,Extracted Oils,الزيوت المستخلصة ومنتجاتها,"Food, Beverages & Tobacco",2026-11-04,0.13,EGP,,13.1,EGP,0.99
+MILS,MILS.EGX,North Cairo Mills,مطاحن شمال القاهرة,"Food, Beverages & Tobacco",2026-11-03,2.25,EGP,,136.39,EGP,1.65
+GDWA,GDWA.EGX,Gadwa For Industrial Development,,Real Estate,2026-11-03,0.02,EGP,,0.546,EGP,3.66
+EDFM,EDFM.EGX,East Delta Flour Mills,,"Food, Beverages & Tobacco",2026-11-01,25,EGP,,358.11,EGP,6.98
+CEFM,CEFM.EGX,Middle Egypt Flour Mills,مطاحن مصر الوسطى,"Food, Beverages & Tobacco",2026-10-29,5,EGP,,122.78,EGP,4.07
+SUGR,SUGR.EGX,Delta Sugar,الدلتا للسكر,"Food, Beverages & Tobacco",2026-10-27,1.75,EGP,,49.85,EGP,3.51
+MICH,MICH.EGX,Misr Chemical Industries,مصر لصناعة الكيماويات,Basic Resources & Fertilizers,2026-10-14,1.5,EGP,,45.49,EGP,3.3
+WCDF,WCDF.EGX,Middle & West Delta Flour Mills,,"Food, Beverages & Tobacco",2026-10-13,38,EGP,,503.18,EGP,7.55
+MHOT,MHOT.EGX,Misr Hotels,مصر للفنادق,Travel & Leisure,2026-10-13,1.2,EGP,,16.01,EGP,7.5
+ISPH,ISPH.EGX,Ibnsina Pharma,ابن سينا فارما,Healthcare & Pharma,2026-10-12,0.13,EGP,,10.26,EGP,1.27
+MFSC,MFSC.EGX,Misr Duty Free Shops,مصر للأسواق الحرة,Travel & Leisure,2026-10-01,2.8952,EGP,,34.67,EGP,8.35
+CICH,CICH.EGX,CI Capital Holding For Financial Investments,سي آي كابيتال القابضة للاستثمارات المالية,Non-Bank Financial Services,2026-09-22,0.57,EGP,,10.17,EGP,5.6
+MIPH,MIPH.EGX,Minapharm Pharmaceuticals,مينا فارم للأدوية والصناعات الكيماوية,Healthcare & Pharma,2026-08-12,1.25,EGP,,783.19,EGP,0.16
+ACAMD,ACAMD.EGX,Arab Co. for Asset Management And Development,,Real Estate,2026-08-10,0.1,EGP,,1.97,EGP,5.08
+ETRS,ETRS.EGX,Egyptian Transport & Commercial Services Co. -EGYTRANS NOSCO,المصرية لخدمات النقل - إيجيترانس,Shipping & Transportation,2026-07-29,0.2,EGP,,10.86,EGP,1.84
+BINV,BINV.EGX,B Investments Holding,بي إنفستمنتس القابضة,Non-Bank Financial Services,2026-07-21,1.5568,EGP,,52.54,EGP,2.96
+EGBE,EGBE.EGX,Egyptian Gulf Bank,البنك المصري الخليجي (EGBANK),Banks,2026-07-13,0.0157,USD,,0.499,USD,3.14
+SCTS,SCTS.EGX,Sues Canal Company For Technology Settling,قناة السويس لتوطين التكنولوجيا,Education & Services,2026-06-25,13,EGP,,534.83,EGP,2.43
+NHPS,NHPS.EGX,National Housing for Professional Syndicates,,Real Estate,2026-06-25,1.75,EGP,,59.47,EGP,2.94
+HRHO,HRHO.EGX,EFG Holding,مجموعة إي إف جي القابضة (هيرميس),Non-Bank Financial Services,2026-06-25,0.278,EGP,,26.55,EGP,1.05
+ELSH,ELSH.EGX,El Shams Housing & Urbanization,الشمس للإسكان والتعمير,Real Estate,2026-06-25,0.05,EGP,,11.07,EGP,0.45
+EFIH,EFIH.EGX,E-finance For Digital and Financial Investments,إي فاينانس للاستثمارات المالية والرقمية,Non-Bank Financial Services,2026-06-25,0.119,EGP,,23.9,EGP,0.5
+MBSC,MBSC.EGX,Misr Beni Suef Cement,مصر بني سويف للأسمنت,Industrial Goods & Construction,2026-06-16,10,EGP,,340.1,EGP,2.94
+SWDY,SWDY.EGX,ELSWEDY ELECTRIC,السويدي إليكتريك,Industrial Goods & Construction,2026-06-02,1.85,EGP,,119.32,EGP,1.55
+RMDA,RMDA.EGX,Tenth Of Ramadan Pharmaceutical Industries&Diagnostic-Rameda,العاشر من رمضان للصناعات الدوائية - راميدا,Healthcare & Pharma,2026-06-02,0.03,EGP,,5.18,EGP,0.58
+EAST,EAST.EGX,Eastern Company,الشرقية - إيسترن كومباني,"Food, Beverages & Tobacco",2026-05-21,1,EGP,,33.5,EGP,2.99
+MASR,MASR.EGX,Madinet Masr For Housing and Development,مدينة مصر للإسكان والتعمير,Real Estate,2026-05-20,0.15,EGP,,6.7,EGP,2.24
+TMGH,TMGH.EGX,T M G Holding,مجموعة طلعت مصطفى القابضة,Real Estate,2026-05-19,0.15,EGP,,85.6,EGP,0.18
+ORWE,ORWE.EGX,Oriental Weavers,النساجون الشرقيون للسجاد,Textiles & Durables,2026-05-18,0.5,EGP,,24.34,EGP,2.05
+HELI,HELI.EGX,Heliopolis Housing,مصر الجديدة للإسكان والتعمير,Real Estate,2026-05-18,0.223,EGP,,6.6,EGP,3.38
+EGSA,EGSA.EGX,Egyptian Satellites (NileSat),المصرية للأقمار الصناعية (نايل سات),"Telecom, Media & IT",2026-05-18,0.65,USD,,8.92,USD,7.29
+UNIT,UNIT.EGX,United Housing & Development,المتحدة للإسكان والتعمير,Real Estate,2026-05-12,0.125,EGP,,16.62,EGP,0.75
+JUFO,JUFO.EGX,Juhayna Food Industries,جهينة للصناعات الغذائية,"Food, Beverages & Tobacco",2026-05-12,0.32,EGP,,21.83,EGP,1.47
+EFID,EFID.EGX,Edita Food Industries S.A.E,إيديتا للصناعات الغذائية,"Food, Beverages & Tobacco",2026-05-12,0.5759,EGP,,21.89,EGP,2.63
+ALCN,ALCN.EGX,Alexandria Containers and goods,الإسكندرية لتداول الحاويات والبضائع,Shipping & Transportation,2026-05-12,0.9911,EGP,,31.8,EGP,3.12
+PHTV,PHTV.EGX,Pyramisa Hotels,بيراميزا للفنادق والقرى السياحية,Travel & Leisure,2026-05-11,4,EGP,,335,EGP,1.19
+DTPP,DTPP.EGX,Delta For Printing & Packaging,,Industrial Goods & Construction,2026-05-05,2.5,EGP,,58,EGP,4.31
+MFPC,MFPC.EGX,Misr Fretilizers Production Company - Mopco,مصر لإنتاج الأسمدة - موبكو,Basic Resources & Fertilizers,2026-05-04,1,EGP,,40.55,EGP,2.47
+EGAS,EGAS.EGX,Natural Gas & Mining Project (Egypt Gas),مصر لتصنيع البترول والغاز (غاز مصر),Energy & Support Services,2026-05-04,0.5,EGP,,50.54,EGP,0.99
+SEIGA,SEIGA.EGX,Saudi Egyptian Investment & Finance $,,Non-Bank Financial Services,2026-04-29,0.0377,EGP,,0.95,EGP,3.97
+SEIG,SEIG.EGX,Saudi Egyptian Investment & Finance,,Non-Bank Financial Services,2026-04-29,2,EGP,,221.93,EGP,0.9
+ZMID,ZMID.EGX,Zahraa Maadi Investment & Development,زهراء المعادي للاستثمار والتعمير,Real Estate,2026-04-28,0.1,EGP,,6.9,EGP,1.45
+SMFR,SMFR.EGX,Samad Misr -EGYFERT,,Other,2026-04-28,3.8345,EGP,,221.08,EGP,1.73
+PHAR,PHAR.EGX,Egyptian International Pharmaceuticals (EIPICO),المصرية الدولية للصناعات الدوائية - إيبيكو,Healthcare & Pharma,2026-04-28,1.5,EGP,,101.05,EGP,1.48
+ETEL,ETEL.EGX,Telecom Egypt,المصرية للاتصالات (WE),"Telecom, Media & IT",2026-04-28,1.5,EGP,,132.49,EGP,1.13
+EFIC,EFIC.EGX,Egyptian Financial & Industrial,المالية والصناعية المصرية,Basic Resources & Fertilizers,2026-04-28,1,EGP,,158.5,EGP,0.63
+POUL,POUL.EGX,Cairo Poultry,القاهرة للدواجن,"Food, Beverages & Tobacco",2026-04-27,0.0895,EGP,,7.01,EGP,1.28
+ISPH,ISPH.EGX,Ibnsina Pharma,ابن سينا فارما,Healthcare & Pharma,2026-04-27,0.13,EGP,,10.26,EGP,1.27
+GBCO,GBCO.EGX,GB Corp.,جي بي كوربوريشن (غبور),Industrial Goods & Construction,2026-04-27,0.35,EGP,2026-07-29,22.34,EGP,1.57
+MCQE,MCQE.EGX,Misr Cement (Qena),مصر للأسمنت - قنا,Industrial Goods & Construction,2026-04-23,5,EGP,,178.6,EGP,2.8
+ODIN,ODIN.EGX,ODIN Investments,,Non-Bank Financial Services,2026-04-20,0.075,EGP,,2.11,EGP,3.55
+CIEB,CIEB.EGX,Credit Agricole Egypt,بنك كريدي أجريكول مصر,Banks,2026-04-20,3.3233,EGP,,23.78,EGP,13.98
+AMOC,AMOC.EGX,Alexandria Mineral Oils Company,الإسكندرية للزيوت المعدنية - أموك,Energy & Support Services,2026-04-20,0.2,EGP,,12.25,EGP,1.63
+ABUK,ABUK.EGX,Abou Kir Fertilizers,أبو قير للأسمدة والصناعات الكيماوية,Basic Resources & Fertilizers,2026-04-20,2.3,EGP,,70.58,EGP,3.26
+SAUD,SAUD.EGX,Al Baraka Bank Egypt,بنك البركة مصر,Banks,2026-04-14,1.1,EGP,,22.47,EGP,4.9
+SAIB,SAIB.EGX,Societe Arabe Internationale De Banque S.A.E,بنك الشركة المصرفية العربية الدولية,Banks,2026-04-14,0.3,USD,,2.53,USD,11.86
+FAITA,FAITA.EGX,Faisal Islamic Bank of Egypt - In US Dollars,بنك فيصل الإسلامي المصري (دولار),Banks,2026-04-14,0.04,USD,,1.005,USD,3.98
+FAIT,FAIT.EGX,Faisal Islamic Bank of Egypt - In EGP,بنك فيصل الإسلامي المصري (جنيه),Banks,2026-04-14,1.9068,EGP,,48.42,EGP,3.94
+EHDR,EHDR.EGX,Egyptians Housing Development & Reconstruction,المصريين للإسكان والتنمية والتعمير,Real Estate,2026-04-14,0.1,EGP,,2.12,EGP,4.72
+ARCC,ARCC.EGX,Arabian Cement Company,العربية للأسمنت,Industrial Goods & Construction,2026-04-14,5.34,EGP,,67.88,EGP,7.87
+ATLC,ATLC.EGX,Al Tawfeek Leasing Company-A.T.LEASE,التوفيق للتأجير التمويلي,Non-Bank Financial Services,2026-04-09,0.3465,EGP,,5.25,EGP,6.6
+AMIA,AMIA.EGX,Arab Moltaka Investments Co.,,Non-Bank Financial Services,2026-04-08,0.1,EGP,,15.84,EGP,0.63
+HDBK,HDBK.EGX,Housing & Development Bank,بنك التعمير والإسكان,Banks,2026-04-07,4,EGP,,100.28,EGP,3.99
+COMI,COMI.EGX,Commercial International Bank-Egypt (CIB),البنك التجاري الدولي - مصر (CIB),Banks,2026-04-07,6,EGP,,125.9,EGP,4.77
+OLFI,OLFI.EGX,Obour Land For Food Industries,عبور لاند للصناعات الغذائية,"Food, Beverages & Tobacco",2026-03-24,0.875,EGP,,20.28,EGP,4.31
+MOSC,MOSC.EGX,Misr Oils & Soap,,"Food, Beverages & Tobacco",2026-01-27,0.5,EGP,,283.63,EGP,0.18
+CAED,CAED.EGX,Cairo Educational Services,القاهرة للخدمات التعليمية,Education & Services,2026-01-19,1.4,EGP,,101.72,EGP,1.38
+BIOC,BIOC.EGX,Glaxo Smith Kline,جلاكسو سميثكلاين مصر,Healthcare & Pharma,2026-01-12,1,EGP,,369,EGP,0.27
+SCTS,SCTS.EGX,Sues Canal Company For Technology Settling,قناة السويس لتوطين التكنولوجيا,Education & Services,2025-12-29,1.01,EGP,,534.83,EGP,0.19
+WKOL,WKOL.EGX,Wadi Kom Ombo Land Reclamation,,Real Estate,2025-12-28,4.7139,EGP,,170.24,EGP,2.77
+EFIH,EFIH.EGX,E-finance For Digital and Financial Investments,إي فاينانس للاستثمارات المالية والرقمية,Non-Bank Financial Services,2025-12-28,0.1742,EGP,,23.9,EGP,0.73
+NHPS,NHPS.EGX,National Housing for Professional Syndicates,,Real Estate,2025-12-25,7.5,EGP,,59.47,EGP,12.61
+ELSH,ELSH.EGX,El Shams Housing & Urbanization,الشمس للإسكان والتعمير,Real Estate,2025-12-24,0.05,EGP,,11.07,EGP,0.45
+ARCC,ARCC.EGX,Arabian Cement Company,العربية للأسمنت,Industrial Goods & Construction,2025-12-22,2.94,EGP,,67.88,EGP,4.33
+CSAG,CSAG.EGX,Canal Shipping Agencies,القناة للتوكيلات الملاحية,Shipping & Transportation,2025-12-18,2.8995,EGP,,36.3,EGP,7.99
+GSSC,GSSC.EGX,General Silos & Storage,,Other,2025-12-17,2,EGP,,233.76,EGP,0.86
+UEFM,UEFM.EGX,Upper Egypt Flour Mills,,"Food, Beverages & Tobacco",2025-12-09,20,EGP,,473.17,EGP,4.23
+EAST,EAST.EGX,Eastern Company,الشرقية - إيسترن كومباني,"Food, Beverages & Tobacco",2025-12-09,1.35,EGP,,33.5,EGP,4.03
