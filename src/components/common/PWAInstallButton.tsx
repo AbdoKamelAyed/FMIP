@@ -24,9 +24,14 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
 
   if (isInstalled) {
     return (
-      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded">
-        <CheckCircle2 className="w-3.5 h-3.5" />
-        <span>{isAr ? 'مثبّت كـ PWA' : 'Installed PWA'}</span>
+      <div
+        title={isAr ? 'مثبّت كـ PWA' : 'Installed PWA'}
+        className={`inline-flex items-center gap-1 font-mono text-emerald-500 bg-emerald-500/10 border border-emerald-500/20 rounded shrink-0 ${
+          compact ? 'px-1.5 sm:px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+        }`}
+      >
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+        <span className={compact ? 'hidden md:inline' : ''}>{isAr ? 'مثبّت كـ PWA' : 'Installed PWA'}</span>
       </div>
     );
   }
@@ -37,14 +42,15 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         type="button"
         onClick={handleInstallClick}
         aria-label="Install FMIP as Native Application"
-        className={`inline-flex items-center gap-1.5 rounded transition-all font-medium ${
+        title={isAr ? 'تثبيت التطبيق' : 'Install App'}
+        className={`inline-flex items-center gap-1 rounded transition-all font-medium shrink-0 ${
           compact
-            ? 'px-2 py-1 text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30'
+            ? 'px-1.5 sm:px-2 py-1 text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30'
             : 'px-3 py-1.5 text-xs bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-semibold shadow-sm'
         }`}
       >
-        <Download className="w-3.5 h-3.5" />
-        <span>{isAr ? 'تثبيت التطبيق' : 'Install App'}</span>
+        <Download className="w-3.5 h-3.5 shrink-0" />
+        <span className={compact ? 'hidden sm:inline' : ''}>{isAr ? 'تثبيت التطبيق' : 'Install App'}</span>
       </button>
 
       {/* Guided PWA Installation Modal */}

@@ -318,7 +318,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 w-full max-w-full overflow-x-hidden">
       {/* Desktop Fixed Sidebar */}
       <aside className="hidden lg:block shrink-0">{sidebarContent}</aside>
 
@@ -334,10 +334,10 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col w-full max-w-full overflow-x-hidden">
         {/* Top Header Bar */}
-        <header className="h-14 px-2.5 sm:px-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] flex items-center justify-between gap-2 sm:gap-3 shrink-0">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-[96px]">
+        <header className="h-14 px-2 sm:px-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 w-full max-w-full">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
@@ -347,13 +347,13 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <Menu className="w-4 h-4" />
             </button>
             <div className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5 min-w-0">
-              <span className="hidden sm:inline font-medium text-slate-700 dark:text-slate-300">
+              <span className="font-bold text-sm tracking-tight text-slate-900 dark:text-white shrink-0">
                 FMIP
               </span>
-              <span className="hidden sm:inline">/</span>
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
               <span className="hidden 2xl:inline">{currentGroupLabel}</span>
               <span className="hidden 2xl:inline">/</span>
-              <span className="font-semibold text-slate-900 dark:text-white truncate">
+              <span className="hidden sm:inline font-medium text-slate-700 dark:text-slate-300 truncate max-w-[140px]">
                 {currentLabel}
               </span>
             </div>
@@ -384,7 +384,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             className="hidden md:block flex-1 min-w-[150px] max-w-xs 2xl:max-w-md"
           />
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {/* Executive vs Research Mode */}
             <div className="hidden md:flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden text-xs">
               <button
@@ -416,7 +416,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <button
                 type="button"
                 onClick={() => setCurrency('EGP')}
-                className={`px-2.5 py-1 font-semibold transition-colors ${
+                className={`px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold transition-colors ${
                   currency === 'EGP'
                     ? 'bg-sky-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -427,7 +427,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <button
                 type="button"
                 onClick={() => setCurrency('USD')}
-                className={`px-2.5 py-1 font-semibold transition-colors ${
+                className={`px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold transition-colors ${
                   currency === 'USD'
                     ? 'bg-sky-600 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -441,7 +441,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <button
               type="button"
               onClick={handleToggleLang}
-              className="px-2 py-1 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               title="Toggle English / Arabic"
             >
               {language === 'en' ? 'AR' : 'EN'}
@@ -451,7 +451,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <button
               type="button"
               onClick={handleToggleTheme}
-              className="p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? (
@@ -469,7 +469,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <button
                 type="button"
                 onClick={() => setNotificationCenterOpen(true)}
-                className="p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 relative transition-all"
+                className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 relative transition-all"
                 aria-label="Open Live Notification Center"
                 title="Notifications & Second-by-Second Alerts"
               >
@@ -578,12 +578,12 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         </header>
 
         {/* Mobile Global Search Bar */}
-        <div className="md:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
+        <div className="md:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] w-full max-w-full">
           <StockSearchBar mode="global" className="w-full" />
         </div>
 
         {/* Live Multi-Market 1-Second Telemetry, Status & Commodity Ribbon */}
-        <div className="bg-slate-100/80 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-3 py-1.5 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-2.5 xl:gap-3.5 shrink-0 select-none">
+        <div className="bg-slate-100/80 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-2.5 sm:px-3 py-1.5 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-2 sm:gap-2.5 xl:gap-3.5 shrink-0 select-none w-full max-w-full">
           {/* Active Market Local Clock (1s Live) & Open/Closed Status */}
           <div className="flex items-center gap-2 shrink-0 font-mono">
             <Clock className={`w-3.5 h-3.5 shrink-0 ${activeSchedule.isOpen ? 'text-emerald-500 animate-pulse' : 'text-amber-500'}`} />
@@ -704,7 +704,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         </div>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 md:p-6 overflow-x-hidden">{children}</main>
+        <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-x-hidden w-full max-w-full">{children}</main>
 
         {/* Compliance / Research Non-Advisory Footer */}
         <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">

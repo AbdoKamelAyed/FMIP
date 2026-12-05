@@ -190,16 +190,16 @@ export const OverviewPage: React.FC = () => {
   const conclusion = marketRegion === 'EGX' ? sessionReport?.conclusion : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
       {/* Universal Live Market Status, Exchange Clock & 1s Countdown Strip */}
-      <div className="px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="px-3 sm:px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-wrap items-center justify-between gap-2 text-xs w-full max-w-full">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
           <span className="inline-flex items-center gap-1.5 font-semibold text-sky-600 dark:text-sky-400">
-            <Clock className="w-3.5 h-3.5" />
-            {regionProfile.flag} {marketRegion} Session ({activeSched.localDayName} {activeSched.localTimeStr} {activeSched.timezoneShort})
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{regionProfile.flag} {marketRegion} Session ({activeSched.localDayName} {activeSched.localTimeStr} {activeSched.timezoneShort})</span>
           </span>
           <span
-            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${
               activeSched.isOpen
                 ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
                 : activeSched.phase === 'PRE_OPEN' || activeSched.phase === 'LUNCH_BREAK'
@@ -208,7 +208,7 @@ export const OverviewPage: React.FC = () => {
             }`}
           >
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                 activeSched.isOpen
                   ? 'bg-emerald-500 animate-pulse'
                   : activeSched.phase === 'PRE_OPEN' || activeSched.phase === 'LUNCH_BREAK'
@@ -222,7 +222,7 @@ export const OverviewPage: React.FC = () => {
             {language === 'ar' ? activeSched.nextEventLabelAr : activeSched.nextEventLabelEn}
           </span>
         </div>
-        <div className="flex items-center gap-3 font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 font-mono tabular-nums text-xs">
           <span className="text-slate-600 dark:text-slate-300">
             {regionProfile.mainIndexName}:{' '}
             <strong className="text-slate-900 dark:text-white">
@@ -246,10 +246,10 @@ export const OverviewPage: React.FC = () => {
       </div>
 
       {/* Global Market Region Switcher Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <Globe2 className="w-4 h-4 text-sky-500 animate-pulse" />
-          <div>
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-sm w-full max-w-full">
+        <div className="flex items-center gap-2">
+          <Globe2 className="w-4 h-4 text-sky-500 animate-pulse shrink-0" />
+          <div className="min-w-0">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-800 dark:text-slate-200">
               {language === 'ar' ? 'سوق التداول المباشر:' : 'Active Market Mode:'}
             </span>
@@ -258,7 +258,7 @@ export const OverviewPage: React.FC = () => {
             </span>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
           {([
             { id: 'EGX', flag: '🇪🇬', label: 'Egypt EGX', labelAr: 'مصر EGX' },
             { id: 'US', flag: '🇺🇸', label: 'Wall St (NYSE/NASDAQ)', labelAr: 'وول ستريت (نيويورك وناسداك)' },
@@ -276,14 +276,14 @@ export const OverviewPage: React.FC = () => {
                 key={reg.id}
                 type="button"
                 onClick={() => setMarketRegion(reg.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-all ${
+                className={`inline-flex items-center gap-1 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded text-xs font-medium transition-all min-w-0 ${
                   isActive
                     ? 'bg-sky-500 text-white font-semibold shadow-sm ring-2 ring-sky-400/30'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                 }`}
               >
                 <span>{reg.flag}</span>
-                <span>{language === 'ar' ? reg.labelAr : reg.label}</span>
+                <span className="truncate">{language === 'ar' ? reg.labelAr : reg.label}</span>
               </button>
             );
           })}
@@ -292,11 +292,11 @@ export const OverviewPage: React.FC = () => {
 
       {/* 6 Most Important Market Numbers (Executive Grid) */}
       {marketRegion === 'EGX' ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 w-full max-w-full">
           {/* 1. EGX 30 */}
           <div
             onClick={() => setIndexSymbol('EGX30.INDX')}
-            className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
+            className={`p-3 sm:p-3.5 rounded-lg border cursor-pointer transition-all min-w-0 overflow-hidden ${
               indexSymbol === 'EGX30.INDX'
                 ? 'border-sky-500 bg-sky-50/60 dark:bg-sky-500/10 shadow-sm'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] hover:border-slate-300 dark:hover:border-slate-700'
@@ -322,20 +322,20 @@ export const OverviewPage: React.FC = () => {
           {/* 2. EGX 70 EWI */}
           <div
             onClick={() => setIndexSymbol('EGX70.INDX')}
-            className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
+            className={`p-3 sm:p-3.5 rounded-lg border cursor-pointer transition-all min-w-0 overflow-hidden ${
               indexSymbol === 'EGX70.INDX'
                 ? 'border-sky-500 bg-sky-50/60 dark:bg-sky-500/10 shadow-sm'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] hover:border-slate-300 dark:hover:border-slate-700'
             }`}
           >
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">EGX 70 EWI</span>
-              <span className="text-[10px] font-mono text-slate-400">Small/Mid</span>
+              <span className="font-semibold uppercase tracking-wider truncate">EGX 70 EWI</span>
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">Small/Mid</span>
             </div>
-            <div className="text-lg font-mono font-bold mt-1 tracking-tight">
+            <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
               {(overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.close ?? 8420).toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
-            <div className={`text-[11px] font-mono font-semibold mt-0.5 ${
+            <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${
               (overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.dayPct ?? 0.85) >= 0 ? 'text-emerald-500' : 'text-rose-500'
             }`}>
               {formatSignedPct(overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.dayPct ?? 0.85)} (1D)
@@ -343,57 +343,57 @@ export const OverviewPage: React.FC = () => {
           </div>
 
           {/* 3. Market Turnover */}
-          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">Turnover</span>
-              <span className="text-[10px] font-mono text-sky-500">Liquidity</span>
+              <span className="font-semibold uppercase tracking-wider truncate">Turnover</span>
+              <span className="text-[10px] font-mono text-sky-500 shrink-0">Liquidity</span>
             </div>
-            <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate">
+            <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
               {overview.egx0Feed?.breadth.totalTurnoverEGPText ?? '4.82B EGP'}
             </div>
-            <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5">
+            <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5 truncate tabular-nums">
               {overview.egx0Feed?.breadth.turnoverVsAverageText ?? '+14% vs 20D'}
             </div>
           </div>
 
           {/* 4. USD / EGP Rate */}
-          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">USD / EGP</span>
-              <span className="text-[10px] font-mono text-amber-500">CBE Spot</span>
+              <span className="font-semibold uppercase tracking-wider truncate">USD / EGP</span>
+              <span className="text-[10px] font-mono text-amber-500 shrink-0">CBE Spot</span>
             </div>
-            <div className="text-lg font-mono font-bold mt-1 tracking-tight">
+            <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
               {usdEgp.toFixed(2)} <span className="text-xs font-sans text-slate-400">EGP</span>
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
               Official FX Corridor
             </div>
           </div>
 
           {/* 5. CBE Policy Rate */}
-          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">CBE Rate</span>
-              <span className="text-[10px] font-mono text-purple-500">Policy</span>
+              <span className="font-semibold uppercase tracking-wider truncate">CBE Rate</span>
+              <span className="text-[10px] font-mono text-purple-500 shrink-0">Policy</span>
             </div>
-            <div className="text-lg font-mono font-bold mt-1 tracking-tight">
+            <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
               {cbeDep}% <span className="text-xs font-sans text-slate-400">O/N</span>
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
               Monetary Stance
             </div>
           </div>
 
           {/* 6. Market Breadth */}
-          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+          <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">Breadth</span>
-              <span className="text-[10px] font-mono text-emerald-500">Adv / Dec</span>
+              <span className="font-semibold uppercase tracking-wider truncate">Breadth</span>
+              <span className="text-[10px] font-mono text-emerald-500 shrink-0">Adv / Dec</span>
             </div>
-            <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500">
+            <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 truncate tabular-nums">
               {overview.egx0Feed?.breadth.advancers ?? 68} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{overview.egx0Feed?.breadth.decliners ?? 24}</span>
             </div>
-            <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+            <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
               Strong Bullish Ratio
             </div>
           </div>
@@ -420,13 +420,13 @@ export const OverviewPage: React.FC = () => {
           const rateToUsd = regionSnapshot?.rateToUsd ?? m.rateToUsd;
 
           return (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 w-full max-w-full">
               {/* 1. Main Benchmark Index */}
               <div
                 onClick={() => setIndexSymbol(m.mainIndexSymbol)}
-                className="p-3.5 rounded-lg border border-sky-500/40 bg-sky-50/50 dark:bg-sky-500/10 shadow-sm cursor-pointer"
+                className="p-3 sm:p-3.5 rounded-lg border border-sky-500/40 bg-sky-50/50 dark:bg-sky-500/10 shadow-sm cursor-pointer min-w-0 overflow-hidden"
               >
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-500">
                   <span className="font-semibold uppercase tracking-wider truncate min-w-0 flex-1">{m.mainIndexName}</span>
                   <span
                     title={activeSched.isOpen ? 'Live session quotes' : 'Frozen at official close'}
@@ -435,10 +435,10 @@ export const OverviewPage: React.FC = () => {
                     }`}
                   />
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums truncate">
                   {activeIndexClose.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums truncate ${activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
                   {formatSignedPct(activeIndexChangePct)} ({activeSched.isOpen ? '1D Live' : 'Close'})
                 </div>
               </div>
@@ -446,77 +446,77 @@ export const OverviewPage: React.FC = () => {
               {/* 2. Market Leader (Live 1s Update) */}
               <div
                 onClick={() => leader && openStock(leader)}
-                className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-all"
+                className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-all min-w-0 overflow-hidden"
               >
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider">Heavyweight</span>
-                  <span className="text-[10px] font-mono text-sky-500">{leader?.code}</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">Heavyweight</span>
+                  <span className="text-[10px] font-mono text-sky-500 shrink-0">{leader?.code}</span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
                   {(leader?.close ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                   <span className="text-xs font-sans text-slate-400">{leader?.currency ?? m.currencyCode}</span>
                 </div>
-                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${(leader?.changePercent ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums truncate ${(leader?.changePercent ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
                   {formatSignedPct(leader?.changePercent ?? 0)} ({activeSched.isOpen ? '1D Live' : 'Frozen'})
                 </div>
               </div>
 
               {/* 3. Turnover */}
-              <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+              <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider">Turnover</span>
-                  <span className={`text-[10px] font-mono ${activeSched.isOpen ? 'text-emerald-500' : 'text-rose-400'}`}>
+                  <span className="font-semibold uppercase tracking-wider truncate">Turnover</span>
+                  <span className={`text-[10px] font-mono shrink-0 ${activeSched.isOpen ? 'text-emerald-500' : 'text-rose-400'}`}>
                     {activeSched.isOpen ? 'Live Feed' : 'Official Close'}
                   </span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
                   {regionSnapshot?.turnoverLocalFormatted ?? m.turnoverLocalFormatted}
                 </div>
-                <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5">
+                <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5 truncate">
                   {stocks.length.toLocaleString()} Equities Loaded
                 </div>
               </div>
 
               {/* 4. FX Cross vs EGP & USD */}
-              <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+              <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider">FX Cross</span>
-                  <span className="text-[10px] font-mono text-amber-500">{m.currencyCode}</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">FX Cross</span>
+                  <span className="text-[10px] font-mono text-amber-500 shrink-0">{m.currencyCode}</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums truncate">
                   {marketRegion === 'US'
                     ? `${usdEgp.toFixed(3)} EGP`
                     : `1$ = ${rateToUsd} ${m.currencyCode}`}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums truncate">
                   {marketRegion === 'US' ? 'Live USD/EGP Spot' : `≈ ${(usdEgp / Math.max(rateToUsd, 0.01)).toFixed(2)} EGP/${m.currencyCode}`}
                 </div>
               </div>
 
               {/* 5. Policy Benchmark Rate */}
-              <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+              <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider">{pol.label}</span>
-                  <span className="text-[10px] font-mono text-purple-500">Central Bank</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">{pol.label}</span>
+                  <span className="text-[10px] font-mono text-purple-500 shrink-0">Central Bank</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
                   {pol.rate}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
                   Monetary Policy
                 </div>
               </div>
 
               {/* 6. Market Breadth */}
-              <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+              <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider">Breadth</span>
-                  <span className="text-[10px] font-mono text-emerald-500">Adv / Dec</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">Breadth</span>
+                  <span className="text-[10px] font-mono text-emerald-500 shrink-0">Adv / Dec</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 tabular-nums">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 tabular-nums truncate">
                   {adv} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{dec}</span>
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
                   {adv + dec > 0 ? Math.round((adv / (adv + dec)) * 100) : 50}% Positive Ratio
                 </div>
               </div>
