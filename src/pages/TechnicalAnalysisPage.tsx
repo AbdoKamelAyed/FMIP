@@ -16,7 +16,14 @@ import {
   transformToThreeLineBreak,
 } from '../engines/technicalAnalysis.ts';
 import { computeVolumeProfileBins } from '../engines/sessionConclusion.ts';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import {
+  formatCompactNumber,
+  formatRegionalCompact,
+  formatRegionalPrice,
+  formatSignedPct,
+} from '../utils/formatters.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { computeMarketSchedule } from '../engines/marketCalendar.ts';
 import type {
   NormalizedBar,
   OrderBookMicrostructurePayload,
@@ -51,17 +58,24 @@ export const TechnicalAnalysisPage: React.FC = () => {
   const {
     stocks,
     overview,
+    liveTicks,
+    marketRegion,
     chartSymbol,
     timeframe,
     currency,
     setChartSymbol,
     setTimeframe,
   } = useAppStore();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
-  const activeStock = useMemo(
-    () => stocks.find((s) => s.symbol === chartSymbol),
-    [stocks, chartSymbol],
-  );
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
+  const marketSched = useMemo(() => computeMarketSchedule(marketRegion, new Date()), [marketRegion]);
+  const activeStock = useMemo(() => {
+    const found = stocks.find((s) => s.symbol === chartSymbol);
+    if (!found) return undefined;
+    const tk = liveTicks?.equities?.[found.symbol];
+    return tk ? { ...found, close: tk.close, changePercent: tk.changePercent, volume: tk.volume } : found;
+  }, [stocks, chartSymbol, liveTicks]);
+  const nativeCur = activeStock?.currency ?? (marketRegion === 'EGX' ? 'EGP' : regionProfile.currencyCode);
 
   const [chartStyle, setChartStyle] = useState<PriceChartStyle>('CANDLESTICK');
   const [specMode, setSpecMode] = useState<SpecializedMode>('STANDARD');
@@ -85,7 +99,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
   const [barsAvailable, setBarsAvailable] = useState(true);
   const [fallbackSnap, setFallbackSnap] = useState<StockSnapshot | null>(null);
   const [msg, setMsg] = useState('');
-  const [source, setSource] = useState('Local Archive');
+  const [source, setSource] = useState('Live Market Feed');
   const [loadingBars, setLoadingBars] = useState(false);
 
   const [microstructure, setMicrostructure] = useState<OrderBookMicrostructurePayload | null>(null);
@@ -94,6 +108,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
   useEffect(() => {
     let active = true;
     setLoadingBars(true);
+    setBars([]);
     fetch(`/api/market/bars?symbol=${encodeURIComponent(chartSymbol)}&timeframe=${timeframe}&limit=400`)
       .then((r) => r.json())
       .then((json) => {
@@ -377,7 +392,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <CompanyLogo
-              code={chartSymbol.replace(/\.(EGX|INDX|FOREX)$/, '')}
+              code={chartSymbol.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
               symbol={chartSymbol}
               name={activeStock?.name}
               logoid={activeStock?.logoid}
@@ -394,25 +409,42 @@ export const TechnicalAnalysisPage: React.FC = () => {
                   </span>
                 )}
               </div>
-              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
+              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                 Close:{' '}
                 <strong className="text-slate-900 dark:text-white">
-                  {formatPrice(
-                    microstructure?.topOfBook?.last ?? activeStock?.close ?? bars[bars.length - 1]?.close ?? null,
-                    currency,
-                    usdEgp,
-                  )}{' '}
-                  {chartSymbol.includes('INDX') ? 'PTS' : currency}
+                  {chartSymbol.includes('INDX')
+                    ? `${(
+                        liveTicks?.indices?.[chartSymbol]?.price ??
+                        bars[bars.length - 1]?.close ??
+                        0
+                      ).toLocaleString('en-US', { maximumFractionDigits: 2 })} PTS`
+                    : `${formatRegionalPrice(
+                        activeStock?.close ??
+                          microstructure?.topOfBook?.last ??
+                          bars[bars.length - 1]?.close ??
+                          null,
+                        nativeCur,
+                        currency,
+                        usdEgp,
+                      )} ${nativeCur === 'EGP' ? currency : ''}`}
                 </strong>
-                {activeStock && (
+                {(activeStock || liveTicks?.indices?.[chartSymbol]) && (
                   <span
                     className={`ms-2 ${
-                      (microstructure?.topOfBook?.changePercent ?? activeStock.changePercent) >= 0
+                      (liveTicks?.indices?.[chartSymbol]?.changePct ??
+                        activeStock?.changePercent ??
+                        microstructure?.topOfBook?.changePercent ??
+                        0) >= 0
                         ? 'text-emerald-500'
                         : 'text-rose-500'
                     }`}
                   >
-                    {formatSignedPct(microstructure?.topOfBook?.changePercent ?? activeStock.changePercent)}
+                    {formatSignedPct(
+                      liveTicks?.indices?.[chartSymbol]?.changePct ??
+                        activeStock?.changePercent ??
+                        microstructure?.topOfBook?.changePercent ??
+                        0,
+                    )}
                   </span>
                 )}
               </div>
@@ -701,27 +733,27 @@ export const TechnicalAnalysisPage: React.FC = () => {
             <div>
               <div className="text-[10px] uppercase text-slate-400 font-sans">TV Last</div>
               <div className="font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {formatPrice(microstructure.topOfBook.last, currency, usdEgp)}
+                {formatRegionalPrice(microstructure.topOfBook.last, nativeCur, currency, usdEgp)}
               </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-400 font-sans">Open</div>
               <div className="mt-0.5 tabular-nums">
-                {formatPrice(microstructure.topOfBook.open, currency, usdEgp)}
+                {formatRegionalPrice(microstructure.topOfBook.open, nativeCur, currency, usdEgp)}
               </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-400 font-sans">High / Low</div>
               <div className="mt-0.5 tabular-nums">
-                {formatPrice(microstructure.topOfBook.high, currency, usdEgp)} /{' '}
-                {formatPrice(microstructure.topOfBook.low, currency, usdEgp)}
+                {formatRegionalPrice(microstructure.topOfBook.high, nativeCur, currency, usdEgp)} /{' '}
+                {formatRegionalPrice(microstructure.topOfBook.low, nativeCur, currency, usdEgp)}
               </div>
             </div>
             <div>
               <div className="text-[10px] uppercase text-slate-400 font-sans">Session VWAP</div>
               <div className="mt-0.5 tabular-nums text-sky-600 dark:text-sky-400 font-semibold">
                 {microstructure.topOfBook.vwap !== null
-                  ? formatPrice(microstructure.topOfBook.vwap, currency, usdEgp)
+                  ? formatRegionalPrice(microstructure.topOfBook.vwap, nativeCur, currency, usdEgp)
                   : '—'}
               </div>
             </div>
@@ -734,7 +766,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
             <div>
               <div className="text-[10px] uppercase text-slate-400 font-sans">Turnover</div>
               <div className="mt-0.5 tabular-nums">
-                {formatCompactNumber(microstructure.topOfBook.turnover, currency, usdEgp)}
+                {formatRegionalCompact(microstructure.topOfBook.turnover, nativeCur, currency, usdEgp)}
               </div>
             </div>
             <div>
@@ -771,7 +803,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
               <span className="font-semibold">OHLCV Price-by-Volume Depth Ladder</span>
               {pocBin && (
                 <span className="font-mono text-[11px] text-amber-500 font-semibold">
-                  POC: {pocBin.priceMid.toFixed(2)} EGP ({pocBin.pctOfTotal.toFixed(1)}%)
+                  POC: {pocBin.priceMid.toFixed(2)} {nativeCur} ({pocBin.pctOfTotal.toFixed(1)}%)
                 </span>
               )}
             </div>
@@ -836,7 +868,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
           <div className="p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-semibold">
-                Intraday 5m Executed Prints ({microstructure?.intradaySource ?? 'Yahoo Finance .CA'})
+                Intraday 5m Executed Prints ({microstructure?.intradaySource ?? 'Yahoo Finance'})
               </span>
               <span className="font-mono text-[11px] text-slate-400">
                 {microstructure?.intradayTape.length ?? 0} latest prints
@@ -847,7 +879,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
                 <table className="w-full text-[11px] font-mono">
                   <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 sticky top-0">
                     <tr>
-                      <th className="text-start px-2 py-1.5">Cairo Time</th>
+                      <th className="text-start px-2 py-1.5">Time ({marketSched.timezoneShort})</th>
                       <th className="text-end px-2 py-1.5">Price</th>
                       <th className="text-end px-2 py-1.5">Δ Bar</th>
                       <th className="text-center px-2 py-1.5">Side</th>
@@ -859,7 +891,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
                       <tr key={`${tr.timestamp}-${i}`}>
                         <td className="px-2 py-1 text-slate-500">{tr.timeLabel}</td>
                         <td className="px-2 py-1 text-end font-semibold tabular-nums">
-                          {formatPrice(tr.close, currency, usdEgp)}
+                          {formatRegionalPrice(tr.close, nativeCur, currency, usdEgp)}
                         </td>
                         <td
                           className={`px-2 py-1 text-end tabular-nums ${

@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { EChartBox } from '../charts/EChartBox.tsx';
 import { ChartFrame } from '../common/ChartFrame.tsx';
+import { useAppStore } from '../../store/useAppStore.ts';
+import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
 import {
   buildCustomVizEChartOption,
   type CustomVizConfig,
@@ -44,17 +46,23 @@ export const MarketSectorsHeatmap: React.FC<MarketSectorsHeatmapProps> = ({
   usdEgp,
   asOfDate,
 }) => {
+  const { marketRegion } = useAppStore();
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const [mode, setMode] = useState<SectorHeatmapMode>('SECTOR_ONLY_HEATMAP');
   const [universe, setUniverse] = useState<UniverseFilter>('ALL');
   const [colorMetric, setColorMetric] = useState<MetricKey>('changePercent');
   const [sizeMetric, setSizeMetric] = useState<MetricKey>('dollarVolume');
   const [palette, setPalette] = useState<PaletteScheme>('DIVERGING_EMERALD_ROSE');
 
+  useEffect(() => {
+    setUniverse('ALL');
+  }, [marketRegion]);
+
   const renderOut = useMemo(() => {
     const cfg: CustomVizConfig = {
       id: 'market-sectors-heatmap',
       name: 'Market Sectors Heatmap',
-      description: 'EGX Sector Heatmap',
+      description: `${regionProfile.countryName} Sector Heatmap`,
       category: 'HEATMAP',
       kind: mode,
       universe,
@@ -69,17 +77,17 @@ export const MarketSectorsHeatmap: React.FC<MarketSectorsHeatmapProps> = ({
       palette,
     };
     return buildCustomVizEChartOption(cfg, stocks, sectors, currency, usdEgp);
-  }, [mode, universe, colorMetric, sizeMetric, palette, stocks, sectors, currency, usdEgp]);
+  }, [mode, universe, colorMetric, sizeMetric, palette, stocks, sectors, currency, usdEgp, regionProfile.countryName]);
 
   return (
     <ChartFrame
-      title="EGX Market Sectors Heatmap"
+      title={`${regionProfile.flag} ${regionProfile.countryName} Market Sectors Heatmap`}
       subtitle={
         mode === 'SECTOR_ONLY_HEATMAP'
-          ? 'Pure EGX sector-name heatmap across all 15 official sectors weighted by turnover and colored by performance'
+          ? `Sector-name heatmap across ${sectors.length} ${regionProfile.countryName} sectors weighted by turnover`
           : mode === 'SECTOR_TREEMAP_HEATMAP'
-            ? 'All 15 EGX sectors grouped with top liquid constituents · Hover tiles for stock & sector breakdown'
-            : 'All 15 EGX sectors compared across 1D %, 5D %, Rel Vol, 52W Pos, vs EMA50, and Day Spread'
+            ? `${regionProfile.countryName} sectors grouped with top liquid constituents · Hover tiles for breakdown`
+            : `${regionProfile.countryName} sectors compared across 1D %, 5D %, Rel Vol, 52W Pos, vs EMA50, and Day Spread`
       }
       actions={
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -125,10 +133,14 @@ export const MarketSectorsHeatmap: React.FC<MarketSectorsHeatmapProps> = ({
             onChange={(e) => setUniverse(e.target.value as UniverseFilter)}
             className="px-2 py-1 text-xs bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 rounded"
           >
-            <option value="ALL">All EGX</option>
-            <option value="EGX30">EGX30</option>
-            <option value="SHARIAH">Shariah</option>
-            <option value="EGX70">EGX70</option>
+            <option value="ALL">All {marketRegion}</option>
+            {marketRegion === 'EGX' && (
+              <>
+                <option value="EGX30">EGX30</option>
+                <option value="SHARIAH">Shariah</option>
+                <option value="EGX70">EGX70</option>
+              </>
+            )}
           </select>
 
           {mode !== 'SECTOR_MATRIX_HEATMAP' && (
@@ -174,7 +186,7 @@ export const MarketSectorsHeatmap: React.FC<MarketSectorsHeatmapProps> = ({
         </div>
       }
       footer={{
-        dataSource: `EGX_latest + EGX_Sectors_latest (${renderOut.statsSummary.join(' · ')})`,
+        dataSource: `${marketRegion}_Live + ${marketRegion}_Sectors (${renderOut.statsSummary.join(' · ')})`,
         lastUpdated: asOfDate,
         timeframe: mode === 'SECTOR_MATRIX_HEATMAP' ? 'Multi-Factor' : colorMetric,
         currency,

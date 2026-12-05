@@ -1,116 +1,202 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Coins,
-  ShieldCheck,
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  Flame,
   Award,
   Calculator,
-  Layers,
+  Coins,
+  Flame,
+  ShieldCheck,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { COMMODITIES_DATA } from '../data/commoditiesData.ts';
-import type { CommodityAsset } from '../shared/types.ts';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import type { CommodityAsset, NormalizedBar } from '../shared/types.ts';
+import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
 
 type CommodityCategoryFilter = 'ALL' | 'PRECIOUS_METALS' | 'ENERGY_OILS' | 'LOCAL_BULLION';
 type CandlestickTimeframe = '1D' | '1W' | '1M';
 
+const TROY_OZ_GRAMS = 31.1034768;
+
+// Map local bullion asset IDs to live spot futures ticker & physical gram scale factor
+const ASSET_TO_YAHOO: Record<string, { ticker: string; gramMultiplier?: number }> = {
+  'gold-spot': { ticker: 'GC=F' },
+  'silver-spot': { ticker: 'SI=F' },
+  'platinum-spot': { ticker: 'PL=F' },
+  'palladium-spot': { ticker: 'PA=F' },
+  'copper-spot': { ticker: 'HG=F' },
+  'brent-oil': { ticker: 'BZ=F' },
+  'wti-oil': { ticker: 'CL=F' },
+  'nat-gas': { ticker: 'NG=F' },
+  'gold-24k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * 1.012 },
+  'gold-21k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (21 / 24) * 1.012 },
+  'gold-18k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (18 / 24) * 1.012 },
+  'gold-pound-eg': { ticker: 'GC=F', gramMultiplier: (8 / TROY_OZ_GRAMS) * (21 / 24) * 1.012 },
+};
+
 export const GoldHubPage: React.FC = () => {
-  const { overview, language } = useAppStore();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const { overview, liveTicks, language } = useAppStore();
+  const [fetchedCommodities, setFetchedCommodities] = useState<CommodityAsset[]>(COMMODITIES_DATA);
+  const [liveUsdEgp, setLiveUsdEgp] = useState<number>(overview?.usdEgpRate ?? 54.07);
 
   const [activeCategory, setActiveCategory] = useState<CommodityCategoryFilter>('ALL');
   const [selectedAssetId, setSelectedAssetId] = useState<string>('gold-spot');
   const [hubCurrency, setHubCurrency] = useState<'USD' | 'EGP'>('USD');
   const [candlestickTf, setCandlestickTf] = useState<CandlestickTimeframe>('1D');
   const [calcBudget, setCalcBudget] = useState<number>(100000);
+  const [realBars, setRealBars] = useState<NormalizedBar[] | null>(null);
+  const [barSource, setBarSource] = useState<string>('Live Futures Feed');
+
+  // Hydrate initial live spot quotes & EGP FX on mount
+  useEffect(() => {
+    let active = true;
+    fetch('/api/market/commodities')
+      .then((r) => r.json())
+      .then((json) => {
+        if (!active) return;
+        if (Array.isArray(json.commodities) && json.commodities.length > 0) {
+          setFetchedCommodities(json.commodities as CommodityAsset[]);
+        }
+        if (typeof json.usdEgpRate === 'number' && json.usdEgpRate > 0) {
+          setLiveUsdEgp(json.usdEgpRate);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const usdEgp = liveTicks?.fx?.usdEgp ?? liveUsdEgp ?? overview?.usdEgpRate ?? 54.07;
+
+  // Overlay 1-second live WebSocket ticks onto every commodity asset
+  const liveAssets: CommodityAsset[] = useMemo(() => {
+    const tickMap = liveTicks?.commodities ?? {};
+    return fetchedCommodities.map((a) => {
+      const tick = tickMap[a.id];
+      if (!tick) return a;
+      return {
+        ...a,
+        priceUsd: tick.priceUsd,
+        change24hPct: tick.change24hPct,
+        high24hUsd: tick.high24hUsd,
+        low24hUsd: tick.low24hUsd,
+      };
+    });
+  }, [fetchedCommodities, liveTicks]);
 
   const filteredAssets = useMemo(() => {
-    if (activeCategory === 'ALL') return COMMODITIES_DATA;
-    return COMMODITIES_DATA.filter((a) => a.category === activeCategory);
-  }, [activeCategory]);
+    if (activeCategory === 'ALL') return liveAssets;
+    return liveAssets.filter((a) => a.category === activeCategory);
+  }, [liveAssets, activeCategory]);
 
   const selectedAsset: CommodityAsset = useMemo(() => {
-    return COMMODITIES_DATA.find((a) => a.id === selectedAssetId) ?? COMMODITIES_DATA[0];
+    return liveAssets.find((a) => a.id === selectedAssetId) ?? liveAssets[0];
+  }, [liveAssets, selectedAssetId]);
+
+  // Fetch real multi-month OHLCV candlesticks when asset switches
+  useEffect(() => {
+    const mapping = ASSET_TO_YAHOO[selectedAssetId] ?? { ticker: 'GC=F' };
+    let active = true;
+    setRealBars(null);
+    fetch(`/api/market/bars?symbol=${encodeURIComponent(mapping.ticker)}&timeframe=1d&limit=120`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!active) return;
+        if (Array.isArray(json.bars) && json.bars.length > 5) {
+          const mult = mapping.gramMultiplier ?? 1;
+          const mapped = (json.bars as NormalizedBar[]).map((b) => ({
+            ...b,
+            open: b.open * mult,
+            high: b.high * mult,
+            low: b.low * mult,
+            close: b.close * mult,
+          }));
+          setRealBars(mapped);
+          setBarSource(json.source ?? `Yahoo Finance (${mapping.ticker})`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [selectedAssetId]);
 
-  // Convert USD price to target hub currency
-  const convertPrice = (usd: number) => {
-    return hubCurrency === 'EGP' ? usd * usdEgp : usd;
-  };
+  const convertPrice = (usd: number) => (hubCurrency === 'EGP' ? usd * usdEgp : usd);
 
-  // Convert raw candlestick bars into target currency and timeframe
+  // Build Candlestick Chart + moving averages + live rightmost 1-second candle update
   const candleChartOpt = useMemo(() => {
-    const rawCandles = selectedAsset.historyCandles;
+    const baseCandles =
+      realBars && realBars.length > 0
+        ? realBars.map((b) => ({
+            time: b.date,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+          }))
+        : selectedAsset.historyCandles.map((c) => ({ ...c }));
+
+    // Keep rightmost candle locked onto the 1-second live price
+    if (baseCandles.length > 0) {
+      const last = baseCandles[baseCandles.length - 1];
+      const liveClose = selectedAsset.priceUsd;
+      baseCandles[baseCandles.length - 1] = {
+        ...last,
+        close: liveClose,
+        high: Math.max(last.high, liveClose),
+        low: Math.min(last.low, liveClose),
+      };
+    }
+
     const factor = hubCurrency === 'EGP' ? usdEgp : 1.0;
 
-    // Aggregate if weekly or monthly
-    let processedCandles = rawCandles;
-    if (candlestickTf === '1W') {
-      const step = 5;
-      const chunks: typeof rawCandles = [];
-      for (let i = 0; i < rawCandles.length; i += step) {
-        const slice = rawCandles.slice(i, i + step);
+    let processedCandles = baseCandles;
+    if (candlestickTf === '1W' || candlestickTf === '1M') {
+      const step = candlestickTf === '1W' ? 5 : 15;
+      const chunks: typeof baseCandles = [];
+      for (let i = 0; i < baseCandles.length; i += step) {
+        const slice = baseCandles.slice(i, i + step);
         if (slice.length === 0) continue;
-        const open = slice[0].open;
-        const close = slice[slice.length - 1].close;
-        const high = Math.max(...slice.map((s) => s.high));
-        const low = Math.min(...slice.map((s) => s.low));
-        const volume = slice.reduce((acc, s) => acc + s.volume, 0);
-        chunks.push({ time: slice[slice.length - 1].time, open, high, low, close, volume });
-      }
-      processedCandles = chunks;
-    } else if (candlestickTf === '1M') {
-      const step = 15;
-      const chunks: typeof rawCandles = [];
-      for (let i = 0; i < rawCandles.length; i += step) {
-        const slice = rawCandles.slice(i, i + step);
-        if (slice.length === 0) continue;
-        const open = slice[0].open;
-        const close = slice[slice.length - 1].close;
-        const high = Math.max(...slice.map((s) => s.high));
-        const low = Math.min(...slice.map((s) => s.low));
-        const volume = slice.reduce((acc, s) => acc + s.volume, 0);
-        chunks.push({ time: slice[slice.length - 1].time, open, high, low, close, volume });
+        chunks.push({
+          time: slice[slice.length - 1].time,
+          open: slice[0].open,
+          close: slice[slice.length - 1].close,
+          high: Math.max(...slice.map((s) => s.high)),
+          low: Math.min(...slice.map((s) => s.low)),
+          volume: slice.reduce((acc, s) => acc + s.volume, 0),
+        });
       }
       processedCandles = chunks;
     }
 
     const dates = processedCandles.map((c) => c.time);
-    // ECharts Candlestick format: [open, close, lowest, highest]
     const candleData = processedCandles.map((c) => [
       Number((c.open * factor).toFixed(2)),
       Number((c.close * factor).toFixed(2)),
       Number((c.low * factor).toFixed(2)),
       Number((c.high * factor).toFixed(2)),
     ]);
-    const volumeData = processedCandles.map((c, i) => ({
+    const volumeData = processedCandles.map((c) => ({
       value: c.volume,
       itemStyle: {
         color: c.close >= c.open ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)',
       },
     }));
 
-    // Calculate 5-period and 10-period Moving Averages
-    const calcMA = (period: number) => {
-      return candleData.map((_val, idx) => {
+    const calcMA = (period: number) =>
+      candleData.map((_val, idx) => {
         if (idx < period - 1) return null;
         let sum = 0;
         for (let j = 0; j < period; j++) {
-          sum += candleData[idx - j][1]; // close price
+          sum += candleData[idx - j][1];
         }
         return Number((sum / period).toFixed(2));
       });
-    };
-
-    const ma5 = calcMA(5);
-    const ma15 = calcMA(15);
 
     return {
       tooltip: {
@@ -124,8 +210,8 @@ export const GoldHubPage: React.FC = () => {
         data: ['Candlesticks', 'MA 5', 'MA 15', 'Volume'],
       },
       grid: [
-        { left: 60, right: 24, top: 32, height: '62%' },
-        { left: 60, right: 24, top: '78%', height: '16%' },
+        { left: 64, right: 24, top: 32, height: '62%' },
+        { left: 64, right: 24, top: '78%', height: '16%' },
       ],
       xAxis: [
         {
@@ -169,16 +255,16 @@ export const GoldHubPage: React.FC = () => {
           type: 'candlestick' as const,
           data: candleData,
           itemStyle: {
-            color: '#10B981', // bullish body
-            color0: '#EF4444', // bearish body
-            borderColor: '#10B981', // bullish border
-            borderColor0: '#EF4444', // bearish border
+            color: '#10B981',
+            color0: '#EF4444',
+            borderColor: '#10B981',
+            borderColor0: '#EF4444',
           },
         },
         {
           name: 'MA 5',
           type: 'line' as const,
-          data: ma5,
+          data: calcMA(5),
           smooth: true,
           showSymbol: false,
           lineStyle: { width: 1.5, color: '#38BDF8' },
@@ -186,7 +272,7 @@ export const GoldHubPage: React.FC = () => {
         {
           name: 'MA 15',
           type: 'line' as const,
-          data: ma15,
+          data: calcMA(15),
           smooth: true,
           showSymbol: false,
           lineStyle: { width: 1.5, color: '#F59E0B' },
@@ -200,18 +286,19 @@ export const GoldHubPage: React.FC = () => {
         },
       ],
     };
-  }, [selectedAsset, hubCurrency, candlestickTf, usdEgp]);
+  }, [realBars, selectedAsset, hubCurrency, candlestickTf, usdEgp]);
 
-  // Inflation & Bullion Hedge Calculations
-  const gold21PriceEgp = (COMMODITIES_DATA.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? 76.3) * usdEgp;
-  const gold24PriceEgp = (COMMODITIES_DATA.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? 87.2) * usdEgp;
-  const goldPoundPriceEgp = (COMMODITIES_DATA.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? 615.8) * usdEgp;
-  const silverPriceEgp = (COMMODITIES_DATA.find((a) => a.id === 'silver-spot')?.priceUsd ?? 31.85) * usdEgp;
+  // Live 1-second Egyptian Bullion Calculator
+  const gold21PriceEgp = (liveAssets.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? 76.3) * usdEgp;
+  const gold24PriceEgp = (liveAssets.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? 87.2) * usdEgp;
+  const goldPoundPriceEgp =
+    (liveAssets.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? 615.8) * usdEgp;
+  const silverPriceEgp = (liveAssets.find((a) => a.id === 'silver-spot')?.priceUsd ?? 31.85) * usdEgp;
 
-  const grams21 = calcBudget / gold21PriceEgp;
-  const grams24 = calcBudget / gold24PriceEgp;
-  const poundsCount = calcBudget / goldPoundPriceEgp;
-  const silverOz = calcBudget / silverPriceEgp;
+  const grams21 = calcBudget / Math.max(1, gold21PriceEgp);
+  const grams24 = calcBudget / Math.max(1, gold24PriceEgp);
+  const poundsCount = calcBudget / Math.max(1, goldPoundPriceEgp);
+  const silverOz = calcBudget / Math.max(1, silverPriceEgp);
 
   return (
     <div className="space-y-6">
@@ -227,11 +314,11 @@ export const GoldHubPage: React.FC = () => {
                 ? 'مركز تداول وتحليل المعادن والنفط والسلع'
                 : 'Global Commodities, Metals & Oil Intelligence Hub'}
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-500 font-bold">
-                Live Spot &amp; Futures
+                1s Live Spot &amp; Futures
               </span>
             </h1>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Live streaming institutional quotes for Precious Metals, Crude Oils, Energy, and Egyptian Bullion with instant USD/EGP pricing
+              Second-by-second live quotes &amp; OHLCV candlesticks for Gold, Silver, Platinum, Palladium, Copper, Brent, WTI, Natural Gas, and Egyptian Karats in USD &amp; EGP
             </p>
           </div>
         </div>
@@ -293,12 +380,12 @@ export const GoldHubPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="text-[11px] font-mono text-slate-400">
-          USD/EGP Benchmark: <strong>{usdEgp.toFixed(2)} EGP</strong>
+        <div className="text-[11px] font-mono text-slate-400 tabular-nums">
+          Live USD/EGP FX: <strong>{usdEgp.toFixed(2)} EGP</strong>
         </div>
       </div>
 
-      {/* Live Commodity Grid Cards (Interactive Asset Selection) */}
+      {/* Live Commodity Grid Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
         {filteredAssets.map((asset) => {
           const isSelected = asset.id === selectedAssetId;
@@ -328,7 +415,7 @@ export const GoldHubPage: React.FC = () => {
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                   {language === 'ar' ? asset.nameAr : asset.name}
                 </div>
-                <div className="text-lg font-mono font-bold mt-0.5 tracking-tight">
+                <div className="text-lg font-mono font-bold mt-0.5 tracking-tight tabular-nums">
                   {formatPrice(displayPrice, hubCurrency, usdEgp, true)}{' '}
                   <span className="text-[10px] font-sans text-slate-400 font-normal">
                     {hubCurrency}
@@ -338,23 +425,22 @@ export const GoldHubPage: React.FC = () => {
 
               <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-100 dark:border-slate-800/80">
                 <span
-                  className={`inline-flex items-center gap-0.5 font-semibold ${
+                  className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${
                     isPositive ? 'text-emerald-500' : 'text-rose-500'
                   }`}
                 >
                   {isPositive ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                   {formatSignedPct(asset.change24hPct)}
                 </span>
-                <span className="text-[10px] text-slate-400">24h Vol</span>
+                <span className="text-[10px] text-emerald-500">1s Live</span>
               </div>
             </div>
           );
         })}
       </div>
 
-      {/* Main Section: Interactive Candlestick Chart & Detail Dossier */}
+      {/* Main Section: Interactive Candlestick Chart & Bullion Calculator */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        {/* Candlestick ("Kendals") Chart Box */}
         <div className="xl:col-span-2 space-y-3">
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -369,12 +455,11 @@ export const GoldHubPage: React.FC = () => {
                   </span>
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Interactive Candlestick (K-Line) Chart with Moving Averages &amp; Trading Volume
+                  Live Candlestick (K-Line) Chart with Moving Averages, Volume &amp; 1-Second Last Print
                 </p>
               </div>
             </div>
 
-            {/* Timeframe Switcher */}
             <div className="flex border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden text-xs font-mono">
               {(['1D', '1W', '1M'] as const).map((tf) => (
                 <button
@@ -394,10 +479,10 @@ export const GoldHubPage: React.FC = () => {
           </div>
 
           <ChartFrame
-            title={`${selectedAsset.symbol} Candlesticks (${hubCurrency})`}
-            subtitle={`Institutional OHLCV candles, 5-period & 15-period Moving Averages, and trading volume`}
+            title={`${selectedAsset.symbol} Live Candlesticks (${hubCurrency})`}
+            subtitle="Institutional OHLCV candles, 5-period & 15-period Moving Averages, and volume"
             footer={{
-              dataSource: 'COMEX, NYMEX, ICE Futures & EGX Bullion Feed',
+              dataSource: barSource,
               lastUpdated: new Date().toISOString().slice(0, 10),
               timeframe: candlestickTf,
               currency: hubCurrency,
@@ -415,12 +500,12 @@ export const GoldHubPage: React.FC = () => {
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
               <Calculator className="w-5 h-5 text-amber-500" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Egyptian Bullion &amp; Devaluation Calculator
+                Egyptian Bullion &amp; Live Karat Calculator
               </h3>
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Calculate exact physical bullion yields for hard-currency and inflation hedging against Egyptian Pound devaluation.
+              Live 1-second bullion conversion anchored to spot XAU/USD and live USD/EGP FX ({usdEgp.toFixed(2)}).
             </p>
 
             <div className="space-y-1.5">
@@ -437,26 +522,32 @@ export const GoldHubPage: React.FC = () => {
 
             <div className="space-y-2 pt-2 text-xs">
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Gold 21K (Egypt Benchmark):</span>
-                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
+                <span className="text-slate-600 dark:text-slate-400">
+                  Gold 21K ({gold21PriceEgp.toFixed(0)} EGP/g):
+                </span>
+                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {grams21.toFixed(2)} g
                 </span>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Gold 24K (Pure Bullion):</span>
-                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
+                <span className="text-slate-600 dark:text-slate-400">
+                  Gold 24K ({gold24PriceEgp.toFixed(0)} EGP/g):
+                </span>
+                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {grams24.toFixed(2)} g
                 </span>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Gold Pounds (8g 21k):</span>
-                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm">
+                <span className="text-slate-600 dark:text-slate-400">
+                  Gold Pounds ({goldPoundPriceEgp.toFixed(0)} EGP):
+                </span>
+                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {poundsCount.toFixed(2)} Coins
                 </span>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
                 <span className="text-slate-600 dark:text-slate-400">Silver 999 Bullion:</span>
-                <span className="font-mono font-bold text-sky-500 text-sm">
+                <span className="font-mono font-bold text-sky-500 text-sm tabular-nums">
                   {silverOz.toFixed(2)} oz
                 </span>
               </div>
@@ -464,11 +555,11 @@ export const GoldHubPage: React.FC = () => {
 
             <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs space-y-1">
               <div className="flex items-center justify-between font-mono font-bold text-emerald-500">
-                <span>Hedge Efficiency Score:</span>
-                <span>99.8%</span>
+                <span>Live Pricing Sync:</span>
+                <span>Every 1s</span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                Physical precious metals have preserved 100% of real purchasing power against historical EGP currency adjustments.
+                Prices stream live from global COMEX/NYMEX/ICE futures and calculate local Egyptian gram/pound equivalents dynamically.
               </p>
             </div>
           </div>

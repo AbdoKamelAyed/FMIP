@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
 import { CompanyLogo } from './CompanyLogo.tsx';
-import { formatPrice, formatSignedPct } from '../../utils/formatters.ts';
-import type { StockSnapshot } from '../../shared/types.ts';
+import { formatRegionalPrice, formatSignedPct } from '../../utils/formatters.ts';
+import type { MarketRegion, StockSnapshot } from '../../shared/types.ts';
 
 export interface BenchmarkOption {
   symbol: string;
@@ -14,49 +14,68 @@ export interface BenchmarkOption {
   sector: string;
 }
 
-const BENCHMARKS: BenchmarkOption[] = [
-  {
-    symbol: 'EGX30.INDX',
-    code: 'EGX30',
-    name: 'EGX 30 Benchmark Index',
-    nameAr: 'مؤشر البورصة المصرية الرئيسي EGX 30',
-    sector: 'Index',
-  },
-  {
-    symbol: 'SHARIAH.INDX',
-    code: 'EGX33',
-    name: 'EGX 33 Shariah Index',
-    nameAr: 'مؤشر الشريعة الإسلامية EGX 33',
-    sector: 'Index',
-  },
-  {
-    symbol: 'USDEGP.FOREX',
-    code: 'USDEGP',
-    name: 'USD / EGP Official Spot Rate',
-    nameAr: 'سعر صرف الدولار مقابل الجنيه المصري',
-    sector: 'FX',
-  },
-];
+const REGIONAL_BENCHMARKS: Record<MarketRegion, BenchmarkOption[]> = {
+  EGX: [
+    { symbol: 'EGX30.INDX', code: 'EGX30', name: 'EGX 30 Benchmark Index', nameAr: 'مؤشر البورصة المصرية الرئيسي EGX 30', sector: 'Index' },
+    { symbol: 'SHARIAH.INDX', code: 'EGX33', name: 'EGX 33 Shariah Index', nameAr: 'مؤشر الشريعة الإسلامية EGX 33', sector: 'Index' },
+    { symbol: 'USDEGP.FOREX', code: 'USDEGP', name: 'USD / EGP Official Spot Rate', nameAr: 'سعر صرف الدولار مقابل الجنيه المصري', sector: 'FX' },
+  ],
+  US: [
+    { symbol: 'SPX.INDX', code: 'SPX', name: 'S&P 500 Benchmark Index', nameAr: 'مؤشر ستاندرد آند بورز 500', sector: 'Index' },
+    { symbol: 'NDX.INDX', code: 'NDX', name: 'NASDAQ 100 Index', nameAr: 'مؤشر ناسداك 100', sector: 'Index' },
+    { symbol: 'IXIC.INDX', code: 'IXIC', name: 'NASDAQ Composite Index', nameAr: 'مؤشر ناسداك المركب', sector: 'Index' },
+    { symbol: 'DJI.INDX', code: 'DJI', name: 'Dow Jones Industrial Avg', nameAr: 'مؤشر داو جونز الصناعي', sector: 'Index' },
+  ],
+  SA: [
+    { symbol: 'TASI.INDX', code: 'TASI', name: 'Tadawul All Share Index (TASI)', nameAr: 'المؤشر العام للسوق السعودي تاسي', sector: 'Index' },
+    { symbol: 'BRENT/USD', code: 'BRENT', name: 'Brent Crude Oil Futures', nameAr: 'خام برنت القياسي', sector: 'Commodity' },
+  ],
+  UAE: [
+    { symbol: 'DFMGI.INDX', code: 'DFMGI', name: 'Dubai Financial Market Index', nameAr: 'مؤشر سوق دبي المالي العام', sector: 'Index' },
+    { symbol: 'BRENT/USD', code: 'BRENT', name: 'Brent Crude Oil Futures', nameAr: 'خام برنت القياسي', sector: 'Commodity' },
+  ],
+  CN: [
+    { symbol: 'CSI300.INDX', code: 'CSI300', name: 'CSI 300 China Benchmark', nameAr: 'مؤشر سي إس آي 300 الصيني', sector: 'Index' },
+    { symbol: 'SSEC.INDX', code: 'SSEC', name: 'Shanghai Composite Index', nameAr: 'مؤشر شنغهاي المركب', sector: 'Index' },
+  ],
+  HK: [
+    { symbol: 'HSI.INDX', code: 'HSI', name: 'Hang Seng Index (HKEX)', nameAr: 'مؤشر هانغ سنغ هونغ كونغ', sector: 'Index' },
+  ],
+  JP: [
+    { symbol: 'N225.INDX', code: 'N225', name: 'Nikkei 225 Index (Tokyo TSE)', nameAr: 'مؤشر نيكي 225 الياباني', sector: 'Index' },
+    { symbol: 'TOPIX.INDX', code: 'TOPIX', name: 'TOPIX Core Index (Tokyo TSE)', nameAr: 'مؤشر توبكس الياباني', sector: 'Index' },
+  ],
+  IN: [
+    { symbol: 'NIFTY50.INDX', code: 'NIFTY50', name: 'NSE Nifty 50 Index', nameAr: 'مؤشر نيفتي 50 الهندي', sector: 'Index' },
+    { symbol: 'SENSEX.INDX', code: 'SENSEX', name: 'BSE Sensex Index', nameAr: 'مؤشر سينسكس بومباي', sector: 'Index' },
+  ],
+  UK: [
+    { symbol: 'FTSE.INDX', code: 'FTSE', name: 'FTSE 100 Index (London LSE)', nameAr: 'مؤشر فوتسي 100 البريطاني', sector: 'Index' },
+  ],
+};
 
 export function filterInstrumentsByCodeOrName(
   stocks: StockSnapshot[],
   query: string,
   includeBenchmarks = true,
   limit = 16,
+  region: MarketRegion = 'EGX',
 ): Array<{
   symbol: string;
   code: string;
   name: string;
   nameAr: string;
   sector: string;
+  currency: string;
   close?: number;
   changePercent?: number;
   logoid?: string | null;
   isBenchmark: boolean;
 }> {
   const q = query.trim().toLowerCase();
+  const benchmarks = REGIONAL_BENCHMARKS[region] ?? REGIONAL_BENCHMARKS.EGX;
   const benchItems = includeBenchmarks
-    ? BENCHMARKS.map((b) => ({ ...b, isBenchmark: true }))
+    ? benchmarks.map((b) => ({ ...b, currency: 'PTS', isBenchmark: true }))
     : [];
   const stockItems = stocks.map((s) => ({
     symbol: s.symbol,
@@ -64,6 +83,7 @@ export function filterInstrumentsByCodeOrName(
     name: s.name,
     nameAr: s.nameAr,
     sector: s.sector,
+    currency: s.currency || 'EGP',
     close: s.close,
     changePercent: s.changePercent,
     logoid: s.logoid ?? null,
@@ -87,7 +107,10 @@ export function filterInstrumentsByCodeOrName(
     const secL = item.sector.toLowerCase();
 
     let rank = 99;
-    if (codeL === q || symL === q) rank = 0;
+    const isWallStQuery = q.includes('wall st') || q.includes('wall street') || q.includes('وول ستريت') || q === 'nyse' || q === 'nasdaq';
+    if (isWallStQuery && (item.symbol === 'SPX.INDX' || item.symbol === 'NDX.INDX' || item.symbol === 'DJI.INDX' || item.symbol === 'IXIC.INDX')) {
+      rank = 0;
+    } else if (codeL === q || symL === q) rank = 0;
     else if (codeL.startsWith(q)) rank = 1;
     else if (symL.startsWith(q)) rank = 2;
     else if (nameL.startsWith(q) || arL.startsWith(q)) rank = 3;
@@ -123,11 +146,13 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
     overview,
     currency,
     language,
+    marketRegion,
     selectedSymbol,
     setSelectedSymbol,
     setChartSymbol,
   } = useAppStore();
   const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const activeBenchmarks = REGIONAL_BENCHMARKS[marketRegion] ?? REGIONAL_BENCHMARKS.EGX;
 
   const activeSym = value ?? selectedSymbol;
   const activeStock = useMemo(
@@ -135,7 +160,10 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
     [stocks, activeSym],
   );
   const activeBench = useMemo(
-    () => BENCHMARKS.find((b) => b.symbol === activeSym) ?? null,
+    () =>
+      Object.values(REGIONAL_BENCHMARKS)
+        .flat()
+        .find((b) => b.symbol === activeSym) ?? null,
     [activeSym],
   );
 
@@ -146,8 +174,8 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const results = useMemo(
-    () => filterInstrumentsByCodeOrName(stocks, query, includeBenchmarks, 14),
-    [stocks, query, includeBenchmarks],
+    () => filterInstrumentsByCodeOrName(stocks, query, includeBenchmarks, 14, marketRegion),
+    [stocks, query, includeBenchmarks, marketRegion],
   );
 
   useEffect(() => {
@@ -197,11 +225,12 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
     }
   };
 
+  const sampleHint = stocks[0]?.code ?? activeBenchmarks[0]?.code ?? 'COMI';
   const defaultPlaceholder =
     mode === 'global'
       ? language === 'ar'
-        ? 'ابحث بكود الشركة أو الاسم (COMI, TMGH, فوري)...'
-        : 'Search code or company (COMI, TMGH, FWRY)...'
+        ? `ابحث بكود الشركة أو الاسم (${sampleHint})...`
+        : `Search ticker or company (${sampleHint})...`
       : language === 'ar'
         ? 'اختر أو ابحث بالكود...'
         : 'Search code / ticker...';
@@ -272,14 +301,14 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
             <span>
               {query.trim()
                 ? `${results.length} matches for "${query.trim().toUpperCase()}"`
-                : `All EGX (${stocks.length} equities)`}
+                : `${marketRegion} Universe (${stocks.length} equities)`}
             </span>
             <span>Enter ↵</span>
           </div>
           <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
             {results.length === 0 ? (
               <div className="p-3 text-xs text-slate-400 text-center">
-                {language === 'ar' ? 'لا توجد شركة مطابقة للكود' : 'No matching EGX code or company'}
+                {language === 'ar' ? 'لا توجد شركة مطابقة للكود' : `No matching ${marketRegion} code or company`}
               </div>
             ) : (
               results.map((item, idx) => (
@@ -318,7 +347,7 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
                     {item.close !== undefined ? (
                       <>
                         <div className="text-slate-900 dark:text-slate-100 font-medium">
-                          {formatPrice(item.close, currency, usdEgp)}
+                          {formatRegionalPrice(item.close, item.currency, currency, usdEgp)}
                         </div>
                         <div
                           className={`text-[10px] ${

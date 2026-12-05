@@ -1,10 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowUpDown, Bot, Building2, ExternalLink, History, LineChart, Search } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowUpDown, Bot, Building2, ChevronLeft, ChevronRight, ExternalLink, History, LineChart, Search } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import {
+  formatCompactNumber,
+  formatRegionalCompact,
+  formatRegionalPrice,
+  formatSignedPct,
+} from '../utils/formatters.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
+import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
 import type { CompanyProfilePayload, StockSnapshot, UniverseFilter } from '../shared/types.ts';
 
 type SortKey = 'symbol' | 'close' | 'changePercent' | 'change5dPercent' | 'dollarVolume' | 'relVolume';
@@ -27,12 +35,19 @@ const isInflationHedge = (s: StockSnapshot) => {
   );
 };
 
+const PAGE_SIZE = 100;
+
 export const StocksPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     stocks,
     overview,
+    regionSnapshot,
+    regionLoading,
     news,
+    liveTicks,
+    marketRegion,
     language,
     currency,
     selectedSymbol,
@@ -40,27 +55,117 @@ export const StocksPage: React.FC = () => {
     setChartSymbol,
   } = useAppStore();
   const t = TRANSLATIONS[language];
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
+  const marketSched = useMemo(() => computeMarketSchedule(marketRegion, new Date()), [marketRegion]);
 
   const [universe, setUniverse] = useState<UniverseFilter>('ALL');
+  const [exchangeFilter, setExchangeFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [remoteMatches, setRemoteMatches] = useState<StockSnapshot[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>('dollarVolume');
   const [sortAsc, setSortAsc] = useState(false);
   const [dossierTab, setDossierTab] = useState<DossierTab>('PROFILE');
   const [profile, setProfile] = useState<CompanyProfilePayload | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
 
+  const countryExchanges = COUNTRY_EXCHANGES[marketRegion] ?? [];
+
+  useEffect(() => {
+    const paramEx = searchParams.get('exchange')?.toUpperCase();
+    const validEx = countryExchanges.some((e) => e.id === paramEx);
+    setUniverse('ALL');
+    setExchangeFilter(validEx && paramEx ? paramEx : 'ALL');
+    setSearch('');
+    setRemoteMatches([]);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marketRegion]);
+
+  useEffect(() => {
+    const paramEx = searchParams.get('exchange')?.toUpperCase();
+    if (paramEx && countryExchanges.some((e) => e.id === paramEx)) {
+      setExchangeFilter(paramEx);
+      setPage(1);
+    }
+  }, [searchParams, countryExchanges]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [exchangeFilter, universe, search, sortKey, sortAsc]);
+
+  // Live debounced full-country exchange search when user types 2+ chars
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setRemoteMatches([]);
+      setSearchingRemote(false);
+      return;
+    }
+    let active = true;
+    setSearchingRemote(true);
+    const timer = setTimeout(() => {
+      fetch(`/api/market/search?region=${encodeURIComponent(marketRegion)}&q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json: { stocks?: StockSnapshot[] } | null) => {
+          if (active && Array.isArray(json?.stocks)) {
+            setRemoteMatches(json.stocks);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setSearchingRemote(false);
+        });
+    }, 280);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [search, marketRegion]);
+
+  const liveStocks = useMemo(() => {
+    const isMarketOpen =
+      liveTicks?.marketOpenMap?.[marketRegion] !== undefined
+        ? liveTicks.marketOpenMap[marketRegion]
+        : marketSched.isOpen;
+    const eqTicks = isMarketOpen ? (liveTicks?.equities ?? {}) : {};
+
+    const baseMap = new Map<string, StockSnapshot>();
+    for (const s of stocks) baseMap.set(s.symbol, s);
+    for (const rm of remoteMatches) {
+      if (!baseMap.has(rm.symbol)) baseMap.set(rm.symbol, rm);
+    }
+
+    return Array.from(baseMap.values()).map((s) => {
+      const tk = eqTicks[s.symbol];
+      if (!tk) return s;
+      return { ...s, close: tk.close, changePercent: tk.changePercent, volume: tk.volume };
+    });
+  }, [stocks, remoteMatches, liveTicks, marketRegion, marketSched.isOpen]);
+
+  const exchangeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of liveStocks) {
+      const ex = (s.exchange || regionProfile.exchangeName).toUpperCase();
+      counts.set(ex, (counts.get(ex) ?? 0) + 1);
+    }
+    return counts;
+  }, [liveStocks, regionProfile.exchangeName]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return stocks
+    return liveStocks
       .filter((s) => {
+        if (exchangeFilter !== 'ALL' && s.exchange.toUpperCase() !== exchangeFilter) return false;
         if (universe === 'EGX30' && !s.isEgx30) return false;
         if (universe === 'EGX70' && !s.isEgx70) return false;
         if (universe === 'SHARIAH' && !s.isShariah) return false;
         if (universe === 'HIGH_DIV' && (s.dividendYield === null || s.dividendYield < 3.0)) return false;
         if (universe === 'INFLATION_HEDGE' && !isInflationHedge(s)) return false;
         if (q) {
-          const hay = `${s.symbol} ${s.code} ${s.name} ${s.nameAr} ${s.sector}`.toLowerCase();
+          const hay = `${s.symbol} ${s.code} ${s.name} ${s.nameAr} ${s.sector} ${s.exchange}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -73,13 +178,21 @@ export const StocksPage: React.FC = () => {
         }
         return sortAsc ? Number(av) - Number(bv) : Number(bv) - Number(av);
       });
-  }, [stocks, universe, search, sortKey, sortAsc]);
+  }, [liveStocks, exchangeFilter, universe, search, sortKey, sortAsc]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const paginatedStocks = useMemo(
+    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filtered, safePage],
+  );
 
   const activeStock = useMemo(
-    () => stocks.find((s) => s.symbol === selectedSymbol) ?? null,
-    [stocks, selectedSymbol],
+    () => liveStocks.find((s) => s.symbol === selectedSymbol) ?? null,
+    [liveStocks, selectedSymbol],
   );
-  const targetSymbol = selectedSymbol || filtered[0]?.symbol || 'COMI.EGX';
+  const targetSymbol =
+    activeStock?.symbol || filtered[0]?.symbol || (marketRegion === 'EGX' ? 'COMI.EGX' : regionProfile.stocks[0]?.symbol ?? 'AAPL.US');
 
   useEffect(() => {
     if (!targetSymbol) {
@@ -142,11 +255,12 @@ export const StocksPage: React.FC = () => {
         isEgx30: false,
         isEgx70: false,
         isShariah: false,
+        currency: regionProfile.currencyCode,
         logoid: q.logoid ?? currentProfile.logoid ?? null,
       };
     }
     return filtered[0] ?? null;
-  }, [activeStock, currentProfile, filtered]);
+  }, [activeStock, currentProfile, filtered, regionProfile.currencyCode]);
 
   const stockNews = useMemo(() => {
     if (!displayStock) return [];
@@ -169,32 +283,155 @@ export const StocksPage: React.FC = () => {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
       <div className="xl:col-span-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-col overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t.common.searchPlaceholder}
-              className="w-full ps-8 pe-3 py-1.5 text-xs bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 rounded focus:outline-none focus:border-sky-500"
-            />
+        {/* Market Universe Header & Closed/Live Freeze Banner */}
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {regionProfile.flag} {regionProfile.countryName} Equities
+            </span>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {regionLoading
+                ? 'Loading full exchange universe...'
+                : `${filtered.length.toLocaleString()} shown${
+                    regionSnapshot?.totalListedCount && regionSnapshot.totalListedCount > liveStocks.length
+                      ? ` of ${regionSnapshot.totalListedCount.toLocaleString()}+ listed`
+                      : ` stocks`
+                  }`}
+            </span>
           </div>
-          <div className="flex items-center gap-1 text-xs overflow-x-auto pb-1">
-            {(['ALL', 'EGX30', 'EGX70', 'SHARIAH', 'HIGH_DIV', 'INFLATION_HEDGE'] as const).map((u) => (
-              <button
-                key={u}
-                type="button"
-                onClick={() => setUniverse(u)}
-                className={`px-2.5 py-1 rounded border font-mono text-[11px] whitespace-nowrap ${
-                  universe === u
-                    ? 'bg-sky-600 text-white border-sky-600'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+          <div className="flex items-center gap-2">
+            {searchingRemote && (
+              <span className="text-[11px] font-mono text-sky-500">Searching exchanges...</span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${
+                marketSched.isOpen
+                  ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                  : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  marketSched.isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-400'
                 }`}
-              >
-                {u === 'HIGH_DIV' ? 'High Div (≥3%)' : u === 'INFLATION_HEDGE' ? 'Inflation Hedge' : u}
-              </button>
-            ))}
+              />
+              {marketSched.isOpen
+                ? 'LIVE SESSION QUOTES'
+                : `FROZEN AT CLOSE · ${marketSched.statusLabelEn}`}
+            </span>
+          </div>
+        </div>
+
+        {/* Active Exchange Mechanics & Microstructure Bar */}
+        {MARKET_NATURE_PROFILES[marketRegion] && (
+          <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-sky-50/40 dark:bg-sky-950/20 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono">
+            <span>
+              <strong className="text-sky-600 dark:text-sky-400">Settlement:</strong>{' '}
+              {MARKET_NATURE_PROFILES[marketRegion].settlementCycle}
+            </span>
+            <span>
+              <strong className="text-amber-600 dark:text-amber-400">Limits:</strong>{' '}
+              {language === 'ar'
+                ? MARKET_NATURE_PROFILES[marketRegion].priceLimitRuleAr
+                : MARKET_NATURE_PROFILES[marketRegion].priceLimitRuleEn}
+            </span>
+            <span className="text-slate-500 dark:text-slate-400 truncate max-w-md">
+              <strong className="text-slate-700 dark:text-slate-200">Lot/Tick:</strong>{' '}
+              {language === 'ar'
+                ? MARKET_NATURE_PROFILES[marketRegion].lotAndTickAr
+                : MARKET_NATURE_PROFILES[marketRegion].lotAndTickEn}
+            </span>
+          </div>
+        )}
+
+        {/* Search & Universe Filters */}
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={`${t.common.searchPlaceholder} (${countryExchanges.map((e) => e.id).join(' / ')})`}
+                className="w-full ps-8 pe-3 py-1.5 text-xs bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-700 rounded focus:outline-none focus:border-sky-500"
+              />
+            </div>
+            <div className="flex items-center gap-1 text-xs overflow-x-auto pb-0.5">
+              {(
+                marketRegion === 'EGX'
+                  ? ([
+                      ['ALL', 'ALL'],
+                      ['EGX30', 'EGX30'],
+                      ['EGX70', 'EGX70'],
+                      ['SHARIAH', 'SHARIAH'],
+                      ['HIGH_DIV', 'High Div (≥3%)'],
+                      ['INFLATION_HEDGE', 'Inflation Hedge'],
+                    ] as const)
+                  : ([
+                      ['ALL', 'ALL'],
+                      ['EGX30', 'Index Leaders'],
+                      ['HIGH_DIV', 'High Div (≥3%)'],
+                      ['INFLATION_HEDGE', 'Real Assets'],
+                    ] as const)
+              ).map(([u, lbl]) => (
+                <button
+                  key={u}
+                  type="button"
+                  onClick={() => setUniverse(u)}
+                  className={`px-2.5 py-1 rounded border font-mono text-[11px] whitespace-nowrap ${
+                    universe === u
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* All Country Exchanges Selector */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="font-mono uppercase text-[10px] text-slate-400 me-1">Exchanges:</span>
+            <button
+              type="button"
+              onClick={() => {
+                setExchangeFilter('ALL');
+                if (searchParams.has('exchange')) setSearchParams({});
+              }}
+              className={`px-2 py-0.5 rounded border font-mono whitespace-nowrap transition-colors ${
+                exchangeFilter === 'ALL'
+                  ? 'bg-slate-800 text-white border-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:border-slate-100 font-semibold'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              ALL ({liveStocks.length.toLocaleString()})
+            </button>
+            {countryExchanges.map((ex) => {
+              const cnt = exchangeCounts.get(ex.id) ?? 0;
+              const snapEx = regionSnapshot?.exchanges?.find((e) => e.id === ex.id);
+              const totalCnt = snapEx?.totalCount && snapEx.totalCount > cnt ? snapEx.totalCount : null;
+              return (
+                <button
+                  key={ex.id}
+                  type="button"
+                  title={`${ex.name} — ${ex.description}`}
+                  onClick={() => {
+                    setExchangeFilter(ex.id);
+                    setSearchParams({ exchange: ex.id });
+                  }}
+                  className={`px-2 py-0.5 rounded border font-mono whitespace-nowrap transition-colors ${
+                    exchangeFilter === ex.id
+                      ? 'bg-sky-600 text-white border-sky-600 font-semibold'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {ex.id} ({cnt.toLocaleString()}
+                  {totalCnt ? `/${totalCnt.toLocaleString()}` : ''})
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -204,47 +441,48 @@ export const StocksPage: React.FC = () => {
               <tr>
                 <th
                   onClick={() => toggleSort('symbol')}
-                  className="text-start px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-start px-2.5 py-2.5 font-medium cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-1">
                     {t.common.symbol} <ArrowUpDown className="w-3 h-3" />
                   </span>
                 </th>
-                <th className="text-start px-3 py-2.5 font-medium">{t.common.name}</th>
+                <th className="text-start px-2 py-2.5 font-medium">{t.common.name}</th>
+                <th className="text-start px-2 py-2.5 font-medium">Exch</th>
                 <th
                   onClick={() => toggleSort('close')}
-                  className="text-end px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-end px-2 py-2.5 font-medium cursor-pointer"
                 >
                   {t.common.close}
                 </th>
                 <th
                   onClick={() => toggleSort('changePercent')}
-                  className="text-end px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-end px-2 py-2.5 font-medium cursor-pointer"
                 >
                   {t.common.change1d}
                 </th>
                 <th
                   onClick={() => toggleSort('change5dPercent')}
-                  className="text-end px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-end px-2 py-2.5 font-medium cursor-pointer"
                 >
                   {t.common.change5d}
                 </th>
                 <th
                   onClick={() => toggleSort('dollarVolume')}
-                  className="text-end px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-end px-2 py-2.5 font-medium cursor-pointer"
                 >
                   {t.common.turnover}
                 </th>
                 <th
                   onClick={() => toggleSort('relVolume')}
-                  className="text-end px-3 py-2.5 font-medium cursor-pointer"
+                  className="text-end px-2.5 py-2.5 font-medium cursor-pointer"
                 >
                   {t.common.relVol}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-              {filtered.map((s) => (
+              {paginatedStocks.map((s) => (
                 <tr
                   key={s.symbol}
                   onClick={() => setSelectedSymbol(s.symbol)}
@@ -254,36 +492,41 @@ export const StocksPage: React.FC = () => {
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                   }`}
                 >
-                  <td className="px-3 py-2 font-mono font-semibold text-sky-600 dark:text-sky-400">
-                    <div className="flex items-center gap-2">
+                  <td className="px-2.5 py-2 font-mono font-semibold text-sky-600 dark:text-sky-400 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
                       <CompanyLogo code={s.code} symbol={s.symbol} logoid={s.logoid} size="xs" />
                       <span>{s.symbol}</span>
                     </div>
                   </td>
-                  <td className="px-3 py-2 truncate max-w-[200px]">
+                  <td className="px-2 py-2 truncate max-w-[155px]">
                     {language === 'ar' && s.nameAr ? s.nameAr : s.name}
                   </td>
-                  <td className="px-3 py-2 text-end font-mono tabular-nums">
-                    {formatPrice(s.close, currency, usdEgp)}
+                  <td className="px-2 py-2">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
+                      {s.exchange}
+                    </span>
+                  </td>
+                  <td className="px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap">
+                    {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                   </td>
                   <td
-                    className={`px-3 py-2 text-end font-mono tabular-nums font-medium ${
+                    className={`px-2 py-2 text-end font-mono tabular-nums font-medium whitespace-nowrap ${
                       s.changePercent >= 0 ? 'text-emerald-500' : 'text-rose-500'
                     }`}
                   >
                     {formatSignedPct(s.changePercent)}
                   </td>
                   <td
-                    className={`px-3 py-2 text-end font-mono tabular-nums ${
+                    className={`px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap ${
                       s.change5dPercent >= 0 ? 'text-emerald-500' : 'text-rose-500'
                     }`}
                   >
                     {formatSignedPct(s.change5dPercent)}
                   </td>
-                  <td className="px-3 py-2 text-end font-mono tabular-nums">
-                    {formatCompactNumber(s.dollarVolume, currency, usdEgp)}
+                  <td className="px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap">
+                    {formatRegionalCompact(s.dollarVolume, s.currency, currency, usdEgp)}
                   </td>
-                  <td className="px-3 py-2 text-end font-mono tabular-nums">
+                  <td className="px-2.5 py-2 text-end font-mono tabular-nums whitespace-nowrap">
                     {s.relVolume !== null ? `${s.relVolume.toFixed(2)}x` : '—'}
                   </td>
                 </tr>
@@ -291,6 +534,38 @@ export const StocksPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Footer */}
+        {filtered.length > PAGE_SIZE && (
+          <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between text-xs font-mono">
+            <span className="text-slate-500 dark:text-slate-400">
+              Showing {((safePage - 1) * PAGE_SIZE + 1).toLocaleString()}–
+              {Math.min(safePage * PAGE_SIZE, filtered.length).toLocaleString()} of{' '}
+              {filtered.length.toLocaleString()} equities
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /> Prev
+              </button>
+              <span className="px-2 text-slate-600 dark:text-slate-300">
+                Page {safePage} / {pageCount}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= pageCount}
+                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Next <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Single Stock Company Profile, History & Logo Dossier */}
@@ -315,7 +590,9 @@ export const StocksPage: React.FC = () => {
                     </span>
                     <span className="text-[11px] font-mono text-slate-400">
                       {displayStock.exchange} ·{' '}
-                      {currentProfile?.liveQuote ? 'TradingView Session' : displayStock.date}
+                      <span className={marketSched.isOpen ? 'text-emerald-500' : 'text-rose-400'}>
+                        {marketSched.statusLabelEn}
+                      </span>
                     </span>
                   </div>
                   <h2 className="text-sm font-semibold mt-0.5 leading-snug">
@@ -332,32 +609,37 @@ export const StocksPage: React.FC = () => {
               <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex items-baseline gap-2.5">
                   <span className="text-2xl font-mono font-bold tabular-nums">
-                    {formatPrice(
-                      currentProfile?.liveQuote
-                        ? currentProfile.liveQuote.close
-                        : displayStock.close,
+                    {formatRegionalPrice(
+                      activeStock?.close ?? currentProfile?.liveQuote?.close ?? displayStock.close,
+                      displayStock.currency,
                       currency,
                       usdEgp,
                     )}{' '}
-                    {currency}
+                    {displayStock.currency === 'EGP' ? currency : ''}
                   </span>
                   <span
                     className={`text-sm font-mono font-medium tabular-nums ${
-                      (currentProfile?.liveQuote?.changePercent ?? displayStock.changePercent) >= 0
+                      (activeStock?.changePercent ?? currentProfile?.liveQuote?.changePercent ?? displayStock.changePercent) >= 0
                         ? 'text-emerald-500'
                         : 'text-rose-500'
                     }`}
                   >
                     {formatSignedPct(
-                      currentProfile?.liveQuote
-                        ? currentProfile.liveQuote.changePercent
-                        : displayStock.changePercent,
+                      activeStock?.changePercent ??
+                        currentProfile?.liveQuote?.changePercent ??
+                        displayStock.changePercent,
                     )}
                   </span>
                 </div>
                 {activeStock && currentProfile?.liveQuote && (
                   <span className="text-[10px] font-mono text-slate-400">
-                    Archive ({activeStock.date}): {formatPrice(activeStock.close, currency, usdEgp)}
+                    Session Open:{' '}
+                    {formatRegionalPrice(
+                      currentProfile.liveQuote.open ?? activeStock.open,
+                      displayStock.currency,
+                      currency,
+                      usdEgp,
+                    )}
                   </span>
                 )}
               </div>
@@ -415,9 +697,10 @@ export const StocksPage: React.FC = () => {
                     </p>
                   ) : (
                     <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                      {displayStock.name} ({displayStock.symbol}) is listed on the Egyptian Exchange
-                      (EGX) under the {displayStock.sector} sector ({displayStock.industry}). Public
-                      encyclopedia biography is unavailable for this ticker.
+                      {displayStock.name} ({displayStock.symbol}) is listed on{' '}
+                      {regionProfile.exchangeName} under the {displayStock.sector} sector (
+                      {displayStock.industry}). Live institutional pricing and historical OHLCV
+                      charts are active.
                     </p>
                   )}
                 </div>
@@ -426,10 +709,15 @@ export const StocksPage: React.FC = () => {
                 {currentProfile?.liveQuote && (
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800">
-                      <div className="text-[10px] uppercase text-slate-400">Market Cap (TV)</div>
+                      <div className="text-[10px] uppercase text-slate-400">Market Cap</div>
                       <div className="font-mono font-semibold mt-0.5 tabular-nums">
                         {currentProfile.liveQuote.marketCap
-                          ? `${formatCompactNumber(currentProfile.liveQuote.marketCap, currency, usdEgp)} ${currency}`
+                          ? formatRegionalCompact(
+                              currentProfile.liveQuote.marketCap,
+                              displayStock.currency,
+                              currency,
+                              usdEgp,
+                            )
                           : '—'}
                       </div>
                     </div>
@@ -456,7 +744,7 @@ export const StocksPage: React.FC = () => {
                 <div className="p-3 rounded border border-slate-200 dark:border-slate-800 space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
                     <History className="w-3.5 h-3.5 text-emerald-500" />
-                    Exchange Price & Distribution History
+                    Exchange Price &amp; Distribution History
                   </div>
                   {currentProfile?.historicalStats ? (
                     <div className="grid grid-cols-2 gap-2 text-[11px] font-mono pt-1">
@@ -471,8 +759,19 @@ export const StocksPage: React.FC = () => {
                       </div>
                       <div>
                         <span className="text-slate-400">Hist Low / High: </span>
-                        {formatPrice(currentProfile.historicalStats.allTimeLow, currency, usdEgp)} –{' '}
-                        {formatPrice(currentProfile.historicalStats.allTimeHigh, currency, usdEgp)}
+                        {formatRegionalPrice(
+                          currentProfile.historicalStats.allTimeLow,
+                          displayStock.currency,
+                          currency,
+                          usdEgp,
+                        )}{' '}
+                        –{' '}
+                        {formatRegionalPrice(
+                          currentProfile.historicalStats.allTimeHigh,
+                          displayStock.currency,
+                          currency,
+                          usdEgp,
+                        )}
                       </div>
                       <div>
                         <span className="text-slate-400">Cumulative: </span>
@@ -486,9 +785,9 @@ export const StocksPage: React.FC = () => {
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       Snapshot coverage as of {displayStock.date} (52W range:{' '}
-                      {formatPrice(displayStock.low52w, currency, usdEgp)} –{' '}
-                      {formatPrice(displayStock.high52w, currency, usdEgp)}). Multi-timeframe OHLCV
-                      charts (1H / 1D / 1W / 1M) are live via Yahoo Finance EGX (.CA) and local archive.
+                      {formatRegionalPrice(displayStock.low52w, displayStock.currency, currency, usdEgp)} –{' '}
+                      {formatRegionalPrice(displayStock.high52w, displayStock.currency, currency, usdEgp)}).
+                      Multi-timeframe OHLCV candlesticks (1H / 1D / 1W / 1M) are live via TradingView &amp; Yahoo Finance.
                     </p>
                   )}
                 </div>
@@ -500,23 +799,23 @@ export const StocksPage: React.FC = () => {
                 <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800">
                   <div className="text-slate-400 text-[10px] uppercase">Open / High / Low</div>
                   <div className="font-mono tabular-nums mt-0.5">
-                    {formatPrice(displayStock.open, currency, usdEgp)} /{' '}
-                    {formatPrice(displayStock.high, currency, usdEgp)} /{' '}
-                    {formatPrice(displayStock.low, currency, usdEgp)}
+                    {formatRegionalPrice(displayStock.open, displayStock.currency, currency, usdEgp)} /{' '}
+                    {formatRegionalPrice(displayStock.high, displayStock.currency, currency, usdEgp)} /{' '}
+                    {formatRegionalPrice(displayStock.low, displayStock.currency, currency, usdEgp)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800">
                   <div className="text-slate-400 text-[10px] uppercase">52W Range</div>
                   <div className="font-mono tabular-nums mt-0.5">
-                    {formatPrice(displayStock.low52w, currency, usdEgp)} –{' '}
-                    {formatPrice(displayStock.high52w, currency, usdEgp)}
+                    {formatRegionalPrice(displayStock.low52w, displayStock.currency, currency, usdEgp)} –{' '}
+                    {formatRegionalPrice(displayStock.high52w, displayStock.currency, currency, usdEgp)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800">
                   <div className="text-slate-400 text-[10px] uppercase">EMA 50 / EMA 200</div>
                   <div className="font-mono tabular-nums mt-0.5">
-                    {formatPrice(displayStock.ema50, currency, usdEgp)} /{' '}
-                    {formatPrice(displayStock.ema200, currency, usdEgp)}
+                    {formatRegionalPrice(displayStock.ema50, displayStock.currency, currency, usdEgp)} /{' '}
+                    {formatRegionalPrice(displayStock.ema200, displayStock.currency, currency, usdEgp)}
                   </div>
                 </div>
                 <div className="p-2.5 rounded border border-slate-200 dark:border-slate-800">
@@ -550,12 +849,12 @@ export const StocksPage: React.FC = () => {
                   <div className="text-slate-400 text-[10px] uppercase">Index Membership</div>
                   <div className="font-mono mt-0.5">
                     {[
-                      displayStock.isEgx30 ? 'EGX30' : '',
+                      displayStock.isEgx30 ? (marketRegion === 'EGX' ? 'EGX30' : regionProfile.mainIndexName) : '',
                       displayStock.isShariah ? 'SHARIAH' : '',
                       displayStock.isEgx70 ? 'EGX70' : '',
                     ]
                       .filter(Boolean)
-                      .join(' · ') || 'Broad EGX'}
+                      .join(' · ') || regionProfile.exchangeName}
                   </div>
                 </div>
               </div>
@@ -588,7 +887,7 @@ export const StocksPage: React.FC = () => {
                   </table>
                 ) : (
                   <div className="p-3 text-xs text-slate-500 dark:text-slate-400">
-                    No cash dividend events recorded in the 2026 EGX dividend calendar for{' '}
+                    No cash dividend events recorded in the local dividend calendar for{' '}
                     {displayStock.symbol}.
                   </div>
                 )}
@@ -636,7 +935,7 @@ export const StocksPage: React.FC = () => {
                   ))
                 ) : (
                   <div className="p-4 text-center text-slate-500 text-xs">
-                    No recent news articles matched {displayStock.symbol} in live EGX feeds. Check the News Intelligence center for broader market coverage.
+                    No recent news articles matched {displayStock.symbol} in live {regionProfile.countryName} feeds.
                   </div>
                 )}
               </div>

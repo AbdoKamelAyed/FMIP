@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="50%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.8" />
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.5" />
+    </filter>
+  </defs>
+  <!-- Background with Safe Margin -->
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  
+  <!-- Subtle Grid Lines -->
+  <path d="M 64 256 H 448 M 64 160 H 448 M 64 352 H 448 M 160 64 V 448 M 256 64 V 448 M 352 64 V 448" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2" stroke-dasharray="4 6" />
+
+  <!-- Candlestick & Trend Line Visual -->
+  <g filter="url(#shadow)">
+    <!-- Bullish Bar 1 -->
+    <line x1="140" y1="210" x2="140" y2="350" stroke="#34D399" stroke-width="4" stroke-linecap="round" />
+    <rect x="124" y="240" width="32" height="80" rx="6" fill="#10B981" />
+
+    <!-- Bullish Bar 2 -->
+    <line x1="220" y1="170" x2="220" y2="310" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" />
+    <rect x="204" y="195" width="32" height="90" rx="6" fill="#0EA5E9" />
+
+    <!-- Bullish Bar 3 (Wall St Peak) -->
+    <line x1="300" y1="120" x2="300" y2="280" stroke="#A78BFA" stroke-width="4" stroke-linecap="round" />
+    <rect x="284" y="145" width="32" height="105" rx="6" fill="#8B5CF6" />
+
+    <!-- Golden Trend Line Moving Upwards -->
+    <path d="M 100 340 Q 200 290 280 180 T 420 120" fill="none" stroke="#FBBF24" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+    
+    <!-- Pulse point at the peak -->
+    <circle cx="420" cy="120" r="14" fill="#FBBF24" />
+    <circle cx="420" cy="120" r="22" fill="#FBBF24" fill-opacity="0.3" />
+  </g>
+
+  <!-- FMIP Platform Lettermark -->
+  <text x="256" y="440" font-family="system-ui, -apple-system, sans-serif" font-weight="900" font-size="44" fill="#FFFFFF" text-anchor="middle" letter-spacing="4">FMIP</text>
+  <text x="256" y="470" font-family="system-ui, -apple-system, sans-serif" font-weight="600" font-size="18" fill="#94A3B8" text-anchor="middle" letter-spacing="2">GLOBAL MARKETS</text>
+</svg>

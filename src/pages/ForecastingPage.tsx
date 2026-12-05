@@ -4,10 +4,12 @@ import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type { ForecastModelType, ForecastResult } from '../engines/forecastingEngine.ts';
 
 export const ForecastingPage: React.FC = () => {
-  const { stocks, selectedSymbol, currency } = useAppStore();
+  const { stocks, selectedSymbol, marketRegion, currency } = useAppStore();
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const [symbol, setSymbol] = useState<string>(selectedSymbol || 'COMI.EGX');
   const [model, setModel] = useState<ForecastModelType>('ENSEMBLE');
   const [horizon, setHorizon] = useState<number>(20);
@@ -16,13 +18,18 @@ export const ForecastingPage: React.FC = () => {
   const [forecast, setForecast] = useState<ForecastResult | null>(null);
   const [barsAvailable, setBarsAvailable] = useState<boolean>(true);
   const [statusMsg, setStatusMsg] = useState<string>('');
-  const [sourceLabel, setSourceLabel] = useState<string>('EGX OHLCV + FMIP Forecasting Engine');
+  const [sourceLabel, setSourceLabel] = useState<string>('Market OHLCV + FMIP Forecasting Engine');
   const [loading, setLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (selectedSymbol) setSymbol(selectedSymbol);
+  }, [selectedSymbol, marketRegion]);
 
   const activeStock = useMemo(
     () => stocks.find((s) => s.symbol === symbol),
     [stocks, symbol],
   );
+  const displayCur = symbol.includes('INDX') ? 'PTS' : activeStock?.currency ?? (marketRegion === 'EGX' ? currency : regionProfile.currencyCode);
 
   useEffect(() => {
     let active = true;
@@ -151,7 +158,7 @@ export const ForecastingPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-2.5">
             <CompanyLogo
-              code={symbol.replace(/\.(EGX|INDX|FOREX)$/, '')}
+              code={symbol.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
               symbol={symbol}
               name={activeStock?.name}
               logoid={activeStock?.logoid}
@@ -253,7 +260,7 @@ export const ForecastingPage: React.FC = () => {
               dataSource: sourceLabel,
               lastUpdated: historyDates[historyDates.length - 1] ?? '2026-12-02',
               timeframe: `1D (+${horizon}D Horizon)`,
-              currency: symbol.includes('INDX') ? 'PTS' : currency,
+              currency: displayCur,
               units: 'Projected Level',
               dataStatus: 'STATISTICAL_ESTIMATE',
             }}
@@ -266,7 +273,7 @@ export const ForecastingPage: React.FC = () => {
               title="GARCH(1,1) Conditional Volatility Regime"
               footer={{
                 dataSource: 'FMIP GARCH(1,1)',
-                lastUpdated: historyDates[historyDates.length - 1] ?? '2026-12-02',
+                lastUpdated: historyDates[historyDates.length - 1] ?? '2026-12-03',
                 timeframe: 'Trailing 100 Days',
                 currency: 'PCT',
                 units: 'Annualized Vol %',
@@ -281,9 +288,9 @@ export const ForecastingPage: React.FC = () => {
               subtitle="P5, P25, P50 Median, P75, P95 statistical quantiles"
               footer={{
                 dataSource: 'FMIP Monte Carlo GBM',
-                lastUpdated: historyDates[historyDates.length - 1] ?? '2026-12-02',
+                lastUpdated: historyDates[historyDates.length - 1] ?? '2026-12-03',
                 timeframe: `+${horizon}D Simulation`,
-                currency: symbol.includes('INDX') ? 'PTS' : currency,
+                currency: displayCur,
                 units: 'Percentile Price',
                 dataStatus: 'STATISTICAL_ESTIMATE',
               }}

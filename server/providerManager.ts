@@ -3,12 +3,17 @@ import type {
   EgxSessionSchedule,
   IntradayTradePrint,
   MacroIndicator,
+  MarketRegion,
   NewsArticle,
   NormalizedBar,
   ProviderStatus,
+  RegionalMarketSnapshot,
+  SectorSummary,
   StockSnapshot,
   TradingViewSessionRow,
 } from '../src/shared/types.ts';
+import { computeMarketSchedule, COUNTRY_EXCHANGES } from '../src/engines/marketCalendar.ts';
+import { INTERNATIONAL_MARKETS } from '../src/data/internationalMarketsData.ts';
 import { FinnhubLiveAdapter } from './apiEngine/adapters/finnhubAdapter.ts';
 import {
   DataCedarLiveAdapter,
@@ -19,12 +24,16 @@ import { ApiManagementEngine } from './apiEngine/engine.ts';
 import { aggregateDailyBars } from '../src/engines/sessionConclusion.ts';
 import type { YahooFundamentalRecord } from '../src/engines/fundamentalEnrichment.ts';
 import {
+  categorizeNewsSource,
   classifyNewsSentimentAndSector,
   deduplicateAndSortNews,
   formatPublishedDate,
   matchEgxSymbolsInText,
+  matchRegionSymbolsInText,
   parseRssItems,
+  SECTOR_ARABIC_NAMES,
 } from '../src/engines/newsParser.ts';
+import { REGIONAL_VERIFIED_SOURCES } from '../src/data/newsSourcesData.ts';
 import type { Egx0FeedManager } from './egx0FeedManager.ts';
 
 interface CacheEntry<T> {
@@ -44,7 +53,10 @@ export class ProviderManager {
     rows: TradingViewSessionRow[];
   } | null = null;
   private lastGoodYahooFundamentals: Record<string, YahooFundamentalRecord> | null = null;
-  private lastGoodNews: { articles: NewsArticle[]; activeSources: string[] } | null = null;
+  private lastGoodNewsByRegion = new Map<
+    MarketRegion,
+    { articles: NewsArticle[]; activeSources: string[] }
+  >();
   public readonly apiEngine: ApiManagementEngine;
 
   constructor() {
@@ -473,16 +485,19 @@ export class ProviderManager {
             const seen = String(a.seendate ?? '');
             const formattedDate = formatPublishedDate(seen);
 
+            const sourceDomain = String(a.domain ?? 'news');
             return {
               id: `gdelt-${idx}-${seen}`,
               title,
               url: String(a.url),
-              sourceDomain: String(a.domain ?? 'news'),
+              sourceDomain,
+              sourceCategory: categorizeNewsSource(sourceDomain, 'GDELT DOC 2.0 API'),
               publishedAt: formattedDate,
               language: String(a.language ?? 'English'),
               tone,
               sentimentLabel,
               relatedSector,
+              relatedSectorAr: SECTOR_ARABIC_NAMES[relatedSector] ?? relatedSector,
               relatedSymbols,
               dataSource: 'GDELT DOC 2.0 API',
             };
@@ -493,7 +508,53 @@ export class ProviderManager {
     return data;
   }
 
-  public async fetchAggregatedEgxNews(
+  private async fetchRssNewsFeed(
+    url: string,
+    opts: {
+      idPrefix: string;
+      defaultDomain: string;
+      dataSource: string;
+      language: 'English' | 'Arabic';
+      region: MarketRegion;
+      stocks: StockSnapshot[];
+      limit?: number;
+      timeoutMs?: number;
+      preserveSourceDomain?: string;
+    },
+  ): Promise<NewsArticle[]> {
+    const r = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FMIPBot/1.0)' },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 6000),
+    });
+    if (!r.ok) throw new Error(`${opts.dataSource} HTTP ${r.status}`);
+    const xml = await r.text();
+    return parseRssItems(xml, opts.defaultDomain)
+      .slice(0, opts.limit ?? 25)
+      .map((it, idx) => {
+        const text = `${it.title} ${it.description}`;
+        const cls = classifyNewsSentimentAndSector(text);
+        const resolvedDomain = opts.preserveSourceDomain ?? it.sourceDomain;
+        return {
+          id: `${opts.idPrefix}-${idx}-${formatPublishedDate(it.pubDate)}`,
+          title: it.title,
+          url: it.link,
+          sourceDomain: resolvedDomain,
+          sourceCategory: categorizeNewsSource(resolvedDomain, opts.dataSource),
+          publishedAt: formatPublishedDate(it.pubDate),
+          language: opts.language,
+          tone: cls.tone,
+          sentimentLabel: cls.sentimentLabel,
+          relatedSector: cls.relatedSector,
+          relatedSectorAr: SECTOR_ARABIC_NAMES[cls.relatedSector] ?? cls.relatedSector,
+          relatedSymbols: matchRegionSymbolsInText(text, opts.stocks, opts.region, it.contentHtml),
+          dataSource: opts.dataSource,
+          summary: it.description ? it.description.slice(0, 220) : undefined,
+        };
+      });
+  }
+
+  public async fetchAggregatedRegionNews(
+    region: MarketRegion,
     query: string,
     stocks: StockSnapshot[],
     egx0Manager?: Egx0FeedManager,
@@ -502,11 +563,16 @@ export class ProviderManager {
     activeSources: string[];
     gdeltReachable: boolean;
   }> {
-    const rawQuery = query.trim() || 'Egypt economy OR EGX OR Cairo banking';
+    const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.EGX;
+    const regionStocks = stocks.length > 0 ? stocks : profile.stocks;
+    const rawQuery = query.trim() || profile.newsQuery;
     const isDefaultQuery =
-      rawQuery.toLowerCase() === 'egypt economy or egx or cairo banking' ||
-      rawQuery.toLowerCase() === 'egypt economy or egx';
-    const cacheKey = `news:agg:${rawQuery.toLowerCase()}`;
+      rawQuery.toLowerCase() === profile.newsQuery.toLowerCase() ||
+      (region === 'EGX' &&
+        (rawQuery.toLowerCase() === 'egypt economy or egx or cairo banking' ||
+          rawQuery.toLowerCase() === 'egypt economy or egx'));
+
+    const cacheKey = `news:agg:${region}:${rawQuery.toLowerCase()}`;
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{
@@ -516,191 +582,319 @@ export class ProviderManager {
       }>(
         'gdelt-doc',
         cacheKey,
-        1000 * 60 * 10,
+        1000 * 60 * 5,
         async () => {
           const hasArabic = /[\u0600-\u06FF]/.test(rawQuery);
-          const enSearchQuery = isDefaultQuery
-            ? '("Egyptian Exchange" OR EGX30 OR "CIB Egypt" OR "Talaat Moustafa" OR "Egypt stock")'
-            : hasArabic
-              ? '"Egyptian Exchange" OR EGX30'
-              : `(${rawQuery}) AND (Egypt OR EGX)`;
-          const arSearchQuery = hasArabic
-            ? `${rawQuery} البورصة`
-            : isDefaultQuery
-              ? '"البورصة المصرية" OR "EGX30" OR "البنك التجاري الدولي"'
-              : `${rawQuery} البورصة المصرية`;
+          const feedJobs: { label: string; promise: Promise<NewsArticle[]> }[] = [];
 
-          const yahooTickers = new Set([
-            'COMI.CA',
-            'TMGH.CA',
-            'ABUK.CA',
-            'ETEL.CA',
-            'HRHO.CA',
-            'ORAS.CA',
-            'FWRY.CA',
-            'SWDY.CA',
-          ]);
-          const queriedCode = rawQuery.trim().replace(/\.EGX$/i, '').toUpperCase();
-          if (/^[A-Z0-9]{3,6}$/.test(queriedCode)) {
-            yahooTickers.add(`${queriedCode}.CA`);
+          if (region === 'EGX') {
+            const enSearchQuery = isDefaultQuery
+              ? '("Egyptian Exchange" OR EGX30 OR "CIB Egypt" OR "Talaat Moustafa" OR "Egypt stock")'
+              : hasArabic
+                ? '"Egyptian Exchange" OR EGX30'
+                : `(${rawQuery}) AND (Egypt OR EGX)`;
+            const arSearchQuery = hasArabic
+              ? `${rawQuery} البورصة`
+              : isDefaultQuery
+                ? '"البورصة المصرية" OR "EGX30" OR "البنك التجاري الدولي"'
+                : `${rawQuery} البورصة المصرية`;
+
+            const yahooTickers = new Set([
+              'COMI.CA', 'TMGH.CA', 'ABUK.CA', 'ETEL.CA', 'HRHO.CA', 'ORAS.CA', 'FWRY.CA', 'SWDY.CA',
+            ]);
+            const queriedCode = rawQuery.trim().replace(/\.EGX$/i, '').toUpperCase();
+            if (/^[A-Z0-9]{3,6}$/.test(queriedCode)) yahooTickers.add(`${queriedCode}.CA`);
+
+            if (egx0Manager) {
+              feedJobs.push({ label: 'EGX0 RSS', promise: egx0Manager.getFeedArticles(regionStocks) });
+            }
+            feedJobs.push({
+              label: 'Google News (EGX EN)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enSearchQuery)}&hl=en-US&gl=EG&ceid=EG:en`,
+                { idPrefix: 'gn-egx-en', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (EGX AR)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(arSearchQuery)}&hl=ar&gl=EG&ceid=EG:ar`,
+                { idPrefix: 'gn-egx-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Daily News Egypt',
+              promise: this.fetchRssNewsFeed(
+                'https://www.dailynewsegypt.com/category/business/feed/',
+                { idPrefix: 'dne', defaultDomain: 'dailynewsegypt.com', dataSource: 'Daily News Egypt Business RSS', language: 'English', region, stocks: regionStocks, limit: 15, preserveSourceDomain: 'dailynewsegypt.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.CA)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-egx', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (.CA) RSS', language: 'English', region, stocks: regionStocks, limit: 15, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'US') {
+            const enQuery = isDefaultQuery
+              ? '("Wall Street" OR "S&P 500" OR Nasdaq OR "Federal Reserve" OR Nvidia OR Apple)'
+              : `${rawQuery} (NYSE OR Nasdaq OR "Wall Street" OR US stock)`;
+            const yahooTickers = new Set(['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA', 'JPM', 'SPY']);
+            const code = rawQuery.trim().replace(/\.US$/i, '').toUpperCase();
+            if (/^[A-Z]{1,5}$/.test(code)) yahooTickers.add(code);
+
+            feedJobs.push({
+              label: 'CNBC Markets',
+              promise: this.fetchRssNewsFeed(
+                'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664',
+                { idPrefix: 'cnbc-us', defaultDomain: 'cnbc.com', dataSource: 'CNBC Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'cnbc.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (US)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-us', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (US) RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (US)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=US&ceid=US:en`,
+                { idPrefix: 'gn-us', defaultDomain: 'news.google.com', dataSource: 'Google News (US Markets)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+          } else if (region === 'SA') {
+            const enQuery = isDefaultQuery
+              ? '(Tadawul OR "Saudi Aramco" OR TASI OR "Al Rajhi" OR "Saudi stock market")'
+              : hasArabic
+                ? 'Tadawul OR "Saudi Aramco" OR TASI'
+                : `(${rawQuery}) AND (Saudi OR Tadawul OR Aramco)`;
+            const arQuery = hasArabic
+              ? `${rawQuery} تداول السعودية`
+              : isDefaultQuery
+                ? '"تداول السعودية" OR أرامكو OR "الراجحي" OR "سوق الأسهم السعودي"'
+                : `${rawQuery} تداول السعودية`;
+
+            const yahooTickers = new Set(['2222.SR', '1120.SR', '1180.SR', '2010.SR', '7010.SR', '1211.SR']);
+            const code = rawQuery.trim().replace(/\.SR$/i, '');
+            if (/^\d{4}$/.test(code)) yahooTickers.add(`${code}.SR`);
+
+            feedJobs.push({
+              label: 'Google News (SA EN)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=SA&ceid=SA:en`,
+                { idPrefix: 'gn-sa-en', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (SA AR)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(arQuery)}&hl=ar&gl=SA&ceid=SA:ar`,
+                { idPrefix: 'gn-sa-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.SR)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-sa', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (Tadawul .SR)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'UAE') {
+            const enQuery = isDefaultQuery
+              ? '("Dubai Financial Market" OR "Abu Dhabi Securities" OR Emaar OR ADNOC OR "UAE economy")'
+              : hasArabic
+                ? '"Dubai Financial Market" OR ADX OR Emaar'
+                : `(${rawQuery}) AND (UAE OR Dubai OR "Abu Dhabi" OR DFM OR ADX)`;
+            const arQuery = hasArabic
+              ? `${rawQuery} سوق دبي أبوظبي`
+              : isDefaultQuery
+                ? '"سوق دبي المالي" OR "أبوظبي للأوراق المالية" OR إعمار OR أدنوك'
+                : `${rawQuery} الإمارات الأسهم`;
+
+            feedJobs.push({
+              label: 'Google News (UAE EN)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=AE&ceid=AE:en`,
+                { idPrefix: 'gn-ae-en', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (UAE AR)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(arQuery)}&hl=ar&gl=AE&ceid=AE:ar`,
+                { idPrefix: 'gn-ae-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.AE)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('EMAAR.AE,DIB.AE,FAB.AE,ADNOCDIST.AE,ALDAR.AE')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-ae', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (UAE .AE)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'CN') {
+            const enQuery = isDefaultQuery
+              ? '("China economy" OR "CSI 300" OR "Shanghai Composite" OR PBOC OR Moutai OR CATL)'
+              : `(${rawQuery}) AND (China OR Shanghai OR Shenzhen OR PBOC)`;
+
+            feedJobs.push({
+              label: 'SCMP Business',
+              promise: this.fetchRssNewsFeed(
+                'https://www.scmp.com/rss/92/feed',
+                { idPrefix: 'scmp-cn', defaultDomain: 'scmp.com', dataSource: 'SCMP Business RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'scmp.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (China)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=US&ceid=US:en`,
+                { idPrefix: 'gn-cn', defaultDomain: 'news.google.com', dataSource: 'Google News (China Markets)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (China)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('600519.SS,300750.SZ,601398.SS,002594.SZ,FXI')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-cn', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (China)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'HK') {
+            const enQuery = isDefaultQuery
+              ? '("Hong Kong Stock Exchange" OR HKEX OR "Hang Seng" OR Tencent OR Alibaba OR BYD)'
+              : `(${rawQuery}) AND ("Hong Kong" OR HKEX OR "Hang Seng")`;
+
+            feedJobs.push({
+              label: 'SCMP HKEX & Markets',
+              promise: this.fetchRssNewsFeed(
+                'https://www.scmp.com/rss/92/feed',
+                { idPrefix: 'scmp-hk', defaultDomain: 'scmp.com', dataSource: 'SCMP Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'scmp.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (Hong Kong)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-HK&gl=HK&ceid=HK:en`,
+                { idPrefix: 'gn-hk', defaultDomain: 'news.google.com', dataSource: 'Google News (Hong Kong HKEX)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.HK)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('0700.HK,9988.HK,1211.HK,3690.HK,0005.HK,1299.HK')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-hk', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (HKEX .HK)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'JP') {
+            const enQuery = isDefaultQuery
+              ? '("Tokyo Stock Exchange" OR "Nikkei 225" OR "Bank of Japan" OR Toyota OR Sony OR SoftBank)'
+              : `(${rawQuery}) AND (Japan OR Tokyo OR Nikkei OR TSE OR BoJ)`;
+
+            feedJobs.push({
+              label: 'Google News (Tokyo / JP)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=JP&ceid=JP:en`,
+                { idPrefix: 'gn-jp', defaultDomain: 'news.google.com', dataSource: 'Google News (Tokyo TSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.T Tokyo)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('7203.T,6758.T,9984.T,8035.T,8306.T,^N225')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-jp', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (Tokyo .T)', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Japan Times Business',
+              promise: this.fetchRssNewsFeed(
+                'https://www.japantimes.co.jp/feed/',
+                { idPrefix: 'jt-jp', defaultDomain: 'japantimes.co.jp', dataSource: 'Japan Times RSS', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'japantimes.co.jp' },
+              ),
+            });
+          } else if (region === 'IN') {
+            const enQuery = isDefaultQuery
+              ? '("Nifty 50" OR Sensex OR "Reserve Bank of India" OR Reliance OR "India stock market")'
+              : `(${rawQuery}) AND (India OR Nifty OR Sensex OR NSE OR RBI)`;
+
+            feedJobs.push({
+              label: 'Economic Times Markets',
+              promise: this.fetchRssNewsFeed(
+                'https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms',
+                { idPrefix: 'et-in', defaultDomain: 'economictimes.indiatimes.com', dataSource: 'Economic Times Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'economictimes.indiatimes.com' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (India)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-IN&gl=IN&ceid=IN:en`,
+                { idPrefix: 'gn-in', defaultDomain: 'news.google.com', dataSource: 'Google News (India NSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.NS)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS,ICICIBANK.NS,SBIN.NS')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-in', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (NSE .NS)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
+          } else if (region === 'UK') {
+            const enQuery = isDefaultQuery
+              ? '("FTSE 100" OR "London Stock Exchange" OR "Bank of England" OR AstraZeneca OR Shell)'
+              : `(${rawQuery}) AND (London OR LSE OR "FTSE 100" OR UK)`;
+
+            feedJobs.push({
+              label: 'BBC Business RSS',
+              promise: this.fetchRssNewsFeed(
+                'https://feeds.bbci.co.uk/news/business/rss.xml',
+                { idPrefix: 'bbc-uk', defaultDomain: 'bbc.co.uk', dataSource: 'BBC Business RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'bbc.co.uk' },
+              ),
+            });
+            feedJobs.push({
+              label: 'Google News (UK LSE)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-GB&gl=GB&ceid=GB:en`,
+                { idPrefix: 'gn-uk', defaultDomain: 'news.google.com', dataSource: 'Google News (London LSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Yahoo Finance (.L)',
+              promise: this.fetchRssNewsFeed(
+                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('AZN.L,SHEL.L,HSBA.L,BP.L,ULVR.L,RIO.L')}&region=US&lang=en-US`,
+                { idPrefix: 'yhoo-uk', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (LSE .L)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+              ),
+            });
           }
 
-          const tasks = await Promise.allSettled([
-            // 1. EGX0 Official RSS Feed
-            egx0Manager ? egx0Manager.getFeedArticles(stocks) : Promise.resolve([]),
-            // 2. Google News Egypt EN RSS
-            (async (): Promise<NewsArticle[]> => {
-              const url = `https://news.google.com/rss/search?q=${encodeURIComponent(
-                enSearchQuery,
-              )}&hl=en-US&gl=EG&ceid=EG:en`;
-              const r = await fetch(url, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FMIPBot/1.0)' },
-                signal: AbortSignal.timeout(6000),
-              });
-              if (!r.ok) throw new Error(`Google News EN HTTP ${r.status}`);
-              const xml = await r.text();
-              return parseRssItems(xml, 'news.google.com')
-                .slice(0, 35)
-                .map((it, idx) => {
-                  const text = `${it.title} ${it.description}`;
-                  const cls = classifyNewsSentimentAndSector(text);
-                  return {
-                    id: `gn-en-${idx}-${formatPublishedDate(it.pubDate)}`,
-                    title: it.title,
-                    url: it.link,
-                    sourceDomain: it.sourceDomain,
-                    publishedAt: formatPublishedDate(it.pubDate),
-                    language: 'English',
-                    tone: cls.tone,
-                    sentimentLabel: cls.sentimentLabel,
-                    relatedSector: cls.relatedSector,
-                    relatedSymbols: matchEgxSymbolsInText(text, stocks),
-                    dataSource: 'Google News (EGX EN)',
-                  };
-                });
-            })(),
-            // 3. Google News Egypt AR RSS
-            (async (): Promise<NewsArticle[]> => {
-              const url = `https://news.google.com/rss/search?q=${encodeURIComponent(
-                arSearchQuery,
-              )}&hl=ar&gl=EG&ceid=EG:ar`;
-              const r = await fetch(url, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FMIPBot/1.0)' },
-                signal: AbortSignal.timeout(6000),
-              });
-              if (!r.ok) throw new Error(`Google News AR HTTP ${r.status}`);
-              const xml = await r.text();
-              return parseRssItems(xml, 'news.google.com')
-                .slice(0, 25)
-                .map((it, idx) => {
-                  const text = `${it.title} ${it.description}`;
-                  const cls = classifyNewsSentimentAndSector(text);
-                  return {
-                    id: `gn-ar-${idx}-${formatPublishedDate(it.pubDate)}`,
-                    title: it.title,
-                    url: it.link,
-                    sourceDomain: it.sourceDomain,
-                    publishedAt: formatPublishedDate(it.pubDate),
-                    language: 'Arabic',
-                    tone: cls.tone,
-                    sentimentLabel: cls.sentimentLabel,
-                    relatedSector: cls.relatedSector,
-                    relatedSymbols: matchEgxSymbolsInText(text, stocks),
-                    dataSource: 'Google News (EGX AR)',
-                  };
-                });
-            })(),
-            // 4. Daily News Egypt Business RSS
-            (async (): Promise<NewsArticle[]> => {
-              const r = await fetch('https://www.dailynewsegypt.com/category/business/feed/', {
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FMIPBot/1.0)' },
-                signal: AbortSignal.timeout(6000),
-              });
-              if (!r.ok) throw new Error(`Daily News Egypt HTTP ${r.status}`);
-              const xml = await r.text();
-              return parseRssItems(xml, 'dailynewsegypt.com')
-                .slice(0, 12)
-                .map((it, idx) => {
-                  const text = `${it.title} ${it.description}`;
-                  const cls = classifyNewsSentimentAndSector(text);
-                  return {
-                    id: `dne-${idx}-${formatPublishedDate(it.pubDate)}`,
-                    title: it.title,
-                    url: it.link,
-                    sourceDomain: 'dailynewsegypt.com',
-                    publishedAt: formatPublishedDate(it.pubDate),
-                    language: 'English',
-                    tone: cls.tone,
-                    sentimentLabel: cls.sentimentLabel,
-                    relatedSector: cls.relatedSector,
-                    relatedSymbols: matchEgxSymbolsInText(text, stocks),
-                    dataSource: 'Daily News Egypt Business RSS',
-                    summary: it.description.slice(0, 200),
-                  };
-                });
-            })(),
-            // 5. Yahoo Finance EGX (.CA) Headlines RSS
-            (async (): Promise<NewsArticle[]> => {
-              const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(
-                Array.from(yahooTickers).join(','),
-              )}&region=US&lang=en-US`;
-              const r = await fetch(url, {
-                headers: { 'User-Agent': 'Mozilla/5.0' },
-                signal: AbortSignal.timeout(5000),
-              });
-              if (!r.ok) throw new Error(`Yahoo RSS HTTP ${r.status}`);
-              const xml = await r.text();
-              return parseRssItems(xml, 'finance.yahoo.com')
-                .slice(0, 15)
-                .map((it, idx) => {
-                  const text = `${it.title} ${it.description}`;
-                  const cls = classifyNewsSentimentAndSector(text);
-                  return {
-                    id: `yhoo-rss-${idx}-${formatPublishedDate(it.pubDate)}`,
-                    title: it.title,
-                    url: it.link,
-                    sourceDomain: 'finance.yahoo.com',
-                    publishedAt: formatPublishedDate(it.pubDate),
-                    language: 'English',
-                    tone: cls.tone,
-                    sentimentLabel: cls.sentimentLabel,
-                    relatedSector: cls.relatedSector,
-                    relatedSymbols: matchEgxSymbolsInText(text, stocks),
-                    dataSource: 'Yahoo Finance (.CA) RSS',
-                    summary: it.description.slice(0, 200),
-                  };
-                });
-            })(),
-            // 6. GDELT DOC 2.0 API (fast best-effort)
-            this.fetchGdeltMarketNews(rawQuery, stocks),
-          ]);
+          // Always append GDELT DOC 2.0 scoped to the region query
+          const gdeltPromise = this.fetchGdeltMarketNews(rawQuery, regionStocks).then((arts) =>
+            arts.map((a) => ({
+              ...a,
+              relatedSymbols: matchRegionSymbolsInText(a.title, regionStocks, region),
+            })),
+          );
+          feedJobs.push({ label: 'GDELT DOC 2.0', promise: gdeltPromise });
 
+          const tasks = await Promise.allSettled(feedJobs.map((j) => j.promise));
           const activeSources: string[] = [];
           const collected: NewsArticle[] = [];
-          const labels = [
-            'EGX0 RSS',
-            'Google News EN',
-            'Google News AR',
-            'Daily News Egypt',
-            'Yahoo Finance (.CA)',
-            'GDELT DOC 2.0',
-          ];
 
           tasks.forEach((res, idx) => {
             if (res.status === 'fulfilled' && res.value.length > 0) {
-              activeSources.push(labels[idx]);
+              activeSources.push(feedJobs[idx].label);
               collected.push(...res.value);
             }
           });
 
+          const gdeltIdx = feedJobs.length - 1;
           const gdeltReachable =
-            tasks[5].status === 'fulfilled' && tasks[5].value.length > 0;
+            tasks[gdeltIdx]?.status === 'fulfilled' && tasks[gdeltIdx].value.length > 0;
 
-          // If user entered a custom query, filter local feeds (EGX0 & DailyNewsEgypt) gently while keeping query-matched items first
           let filteredArticles = collected;
           if (!isDefaultQuery) {
             const qLower = rawQuery.toLowerCase();
-            const qTokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
+            const qTokens = qLower.split(/\s+/).filter((t) => t.length >= 2 && t !== 'or' && t !== 'and');
             const matched = collected.filter((a) => {
               const hay = `${a.title} ${a.summary ?? ''} ${a.relatedSymbols.join(' ')} ${a.relatedSector}`.toLowerCase();
               return (
@@ -713,31 +907,48 @@ export class ProviderManager {
           }
 
           const finalArticles = deduplicateAndSortNews(filteredArticles).slice(0, 80);
+          const verifiedSourcesList = REGIONAL_VERIFIED_SOURCES[region] ?? [];
+          const verifiedNames = verifiedSourcesList.map((s) => s.name);
+          const mergedSources = Array.from(new Set([...activeSources, ...verifiedNames]));
+
           if (finalArticles.length > 0) {
-            this.lastGoodNews = { articles: finalArticles, activeSources };
+            this.lastGoodNewsByRegion.set(region, { articles: finalArticles, activeSources: mergedSources });
           }
           return {
             articles: finalArticles,
-            activeSources,
+            activeSources: mergedSources,
             gdeltReachable,
           };
         },
         { emptyTtlMs: 0 },
       );
 
-      if (data.articles.length === 0 && this.lastGoodNews) {
-        return {
-          ...this.lastGoodNews,
-          gdeltReachable: data.gdeltReachable,
-        };
+      if (data.articles.length === 0) {
+        const cachedRegion = this.lastGoodNewsByRegion.get(region);
+        if (cachedRegion) {
+          return { ...cachedRegion, gdeltReachable: data.gdeltReachable };
+        }
       }
       return data;
     } catch {
-      if (this.lastGoodNews) {
-        return { ...this.lastGoodNews, gdeltReachable: false };
+      const cachedRegion = this.lastGoodNewsByRegion.get(region);
+      if (cachedRegion) {
+        return { ...cachedRegion, gdeltReachable: false };
       }
       return { articles: [], activeSources: [], gdeltReachable: false };
     }
+  }
+
+  public async fetchAggregatedEgxNews(
+    query: string,
+    stocks: StockSnapshot[],
+    egx0Manager?: Egx0FeedManager,
+  ): Promise<{
+    articles: NewsArticle[];
+    activeSources: string[];
+    gdeltReachable: boolean;
+  }> {
+    return this.fetchAggregatedRegionNews('EGX', query, stocks, egx0Manager);
   }
 
   private async fetchDataCedarWithPacing(url: string, key: string, timeoutMs = 7000): Promise<Response> {
@@ -1382,7 +1593,10 @@ export class ProviderManager {
     }
   }
 
-  public async fetchWikipediaCompanySummary(companyName: string): Promise<{
+  public async fetchWikipediaCompanySummary(
+    companyName: string,
+    countryHint = 'Egypt',
+  ): Promise<{
     title: string;
     description: string | null;
     extract: string;
@@ -1390,10 +1604,11 @@ export class ProviderManager {
   } | null> {
     const cleanName = companyName
       .replace(/\(Egypt\)/gi, '')
-      .replace(/\bS\.?A\.?E\.?\b/gi, '')
+      .replace(/\b(S\.?A\.?E\.?|PJSC|Inc\.|Corp\.|Corporation|Ltd\.|Limited|Co\.)\b/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (cleanName.length < 3) return null;
+    const isEgypt = countryHint.toLowerCase() === 'egypt';
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{
@@ -1403,11 +1618,12 @@ export class ProviderManager {
         url: string;
       } | null>(
         'wikipedia-rest',
-        `wiki:summary:${cleanName.toLowerCase()}`,
+        `wiki:summary:${countryHint.toLowerCase()}:${cleanName.toLowerCase()}`,
         1000 * 60 * 60 * 24, // 24 hour cache
         async () => {
+          const searchTerm = isEgypt ? `${cleanName} Egypt company` : `${cleanName} company`;
           const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-            `${cleanName} Egypt company`,
+            searchTerm,
           )}&format=json&srlimit=4`;
           const sRes = await fetch(searchUrl, {
             headers: { 'User-Agent': 'FMIP-Financial-Research/1.0' },
@@ -1441,27 +1657,29 @@ export class ProviderManager {
           const distinctiveTokens = cleanName
             .toLowerCase()
             .split(/[^a-z0-9]+/)
-            .filter((w) => w.length >= 4 && !stopWords.has(w));
+            .filter((w) => w.length >= 3 && !stopWords.has(w));
 
           const nonCorporateRe =
             /\b(basketball|football|soccer|volleyball|handball|sports club|super league|premier league|stadium|coach|midfielder|striker|album|film|actor|singer|politician|governorate|ancient egypt)\b/i;
           const corporateContextRe =
-            /\b(company|bank|corporation|corporate|holding|conglomerate|firm|insurer|insurance company|financial|stock exchange|egx|founded|headquartered|subsidiary|manufacturer|developer|telecommunications|petrochemical|pharmaceutical|cement|steel|fertilizer)\b/i;
+            /\b(company|bank|corporation|corporate|holding|conglomerate|firm|insurer|insurance company|financial|stock exchange|egx|nasdaq|nyse|tadawul|founded|headquartered|subsidiary|manufacturer|developer|telecommunications|petrochemical|pharmaceutical|cement|steel|fertilizer|technology|oil|energy)\b/i;
 
           const best = hits.find((h) => {
             const title = (h.title ?? '').toLowerCase();
             const snippet = (h.snippet ?? '').replace(/<[^>]+>/g, '').toLowerCase();
             const combined = `${title} ${snippet}`;
             if (nonCorporateRe.test(combined)) return false;
-            const mentionsEgypt =
-              title.includes('egypt') ||
-              snippet.includes('egypt') ||
-              snippet.includes('cairo') ||
-              snippet.includes('egx');
-            if (!mentionsEgypt) return false;
+            if (isEgypt) {
+              const mentionsEgypt =
+                title.includes('egypt') ||
+                snippet.includes('egypt') ||
+                snippet.includes('cairo') ||
+                snippet.includes('egx');
+              if (!mentionsEgypt) return false;
+            }
             if (!corporateContextRe.test(combined)) return false;
             if (distinctiveTokens.length === 0) {
-              return title.includes(cleanName.toLowerCase().slice(0, 8));
+              return title.includes(cleanName.toLowerCase().slice(0, 6));
             }
             return distinctiveTokens.some((tok) => title.includes(tok));
           });
@@ -1533,13 +1751,66 @@ export class ProviderManager {
 
   public toYahooTicker(symbol: string): string | null {
     const up = symbol.trim().toUpperCase();
+    // FX Pairs
     if (up === 'USDEGP.FOREX' || up === 'USDEGP') return 'EGP=X';
-    if (up === 'EGX30.INDX') return '^CASE30';
+    if (up === 'EUREGP.FOREX' || up === 'EUREGP') return 'EUREGP=X';
+
+    // Benchmarks & Indices
+    if (up === 'EGX30.INDX' || up === 'EGX30') return '^CASE30';
+    if (up === 'SPX.INDX' || up === '^GSPC') return '^GSPC';
+    if (up === 'NDX.INDX' || up === 'IXIC.INDX' || up === '^IXIC') return '^IXIC';
+    if (up === 'DJI.INDX' || up === '^DJI') return '^DJI';
+    if (up === 'TASI.INDX' || up === '^TASI.SR') return '^TASI.SR';
+    if (up === 'DFMGI.INDX' || up === 'DFMGI.AE') return 'DFMGI.AE';
+    if (up === 'CSI300.INDX' || up === '000300.SS') return '000300.SS';
+    if (up === 'SSEC.INDX') return '000001.SS';
+    if (up === 'HSI.INDX' || up === '^HSI') return '^HSI';
+    if (up === 'N225.INDX' || up === '^N225') return '^N225';
+    if (up === 'TOPIX.INDX' || up === '^TOPX') return '1306.T';
+    if (up === 'NIFTY50.INDX' || up === '^NSEI') return '^NSEI';
+    if (up === 'SENSEX.INDX') return '^BSESN';
+    if (up === 'FTSE.INDX' || up === '^FTSE') return '^FTSE';
+
+    // Commodities & Futures
+    if (up === 'XAU/USD' || up === 'XAUUSD' || up === 'GC=F' || up === 'GOLD-24K-EG' || up === 'GOLD-21K-EG' || up === 'GOLD-18K-EG' || up === 'GOLD-POUND-EG' || up === 'XAU-EG/G' || up === 'XAU-21K/G' || up === 'XAU-18K/G' || up === 'XAU-8G') return 'GC=F';
+    if (up === 'XAG/USD' || up === 'XAGUSD' || up === 'SI=F') return 'SI=F';
+    if (up === 'XPT/USD' || up === 'XPTUSD' || up === 'PL=F') return 'PL=F';
+    if (up === 'XPD/USD' || up === 'XPDUSD' || up === 'PA=F') return 'PA=F';
+    if (up === 'HG/USD' || up === 'HGUSD' || up === 'HG=F') return 'HG=F';
+    if (up === 'BRENT/USD' || up === 'BRENT' || up === 'BZ=F') return 'BZ=F';
+    if (up === 'WTI/USD' || up === 'WTI' || up === 'CL=F') return 'CL=F';
+    if (up === 'NG/USD' || up === 'NG' || up === 'NG=F') return 'NG=F';
+
+    // Regional Equities
     if (up.endsWith('.EGX')) {
       const code = up.replace(/\.EGX$/i, '').replace(/[^A-Z0-9]/g, '');
       return code ? `${code}.CA` : null;
     }
-    if (up.endsWith('.CA')) return up;
+    if (up.endsWith('.US')) {
+      return up.replace(/\.US$/i, '').replace(/[^A-Z0-9.\-]/g, '');
+    }
+    if (up.endsWith('.DFM') || up.endsWith('.ADX') || up.endsWith('.ND')) {
+      const code = up.replace(/\.(DFM|ADX|ND)$/i, '');
+      return code ? `${code}.AE` : null;
+    }
+    if (up.endsWith('.NAG') || up.endsWith('.FSE') || up.endsWith('.SAP')) {
+      const code = up.replace(/\.(NAG|FSE|SAP)$/i, '');
+      return code ? `${code}.T` : null;
+    }
+    if (
+      up.endsWith('.CA') ||
+      up.endsWith('.SR') ||
+      up.endsWith('.AE') ||
+      up.endsWith('.SS') ||
+      up.endsWith('.SZ') ||
+      up.endsWith('.HK') ||
+      up.endsWith('.T') ||
+      up.endsWith('.NS') ||
+      up.endsWith('.BO') ||
+      up.endsWith('.L')
+    ) {
+      return up;
+    }
     if (/^[A-Z0-9]{2,12}$/.test(up)) return `${up}.CA`;
     return null;
   }
@@ -1808,6 +2079,900 @@ export class ProviderManager {
       return data;
     } catch {
       return {};
+    }
+  }
+
+  private toRegionalSymbol(tvFullSymbol: string, code: string, region: MarketRegion): string {
+    const upperS = tvFullSymbol.toUpperCase();
+    const exchangePrefix = upperS.includes(':') ? upperS.split(':')[0] : '';
+    const cleanCode = code.trim().toUpperCase();
+    switch (region) {
+      case 'EGX':
+        return `${cleanCode}.EGX`;
+      case 'US':
+        return `${cleanCode}.US`;
+      case 'SA':
+        return `${cleanCode}.SR`;
+      case 'UAE':
+        if (exchangePrefix === 'ADX') return `${cleanCode}.ADX`;
+        if (exchangePrefix === 'NASDAQDUBAI') return `${cleanCode}.ND`;
+        return `${cleanCode}.DFM`;
+      case 'CN':
+        return exchangePrefix === 'SZSE' ? `${cleanCode}.SZ` : `${cleanCode}.SS`;
+      case 'HK':
+        return `${cleanCode.padStart(4, '0')}.HK`;
+      case 'JP':
+        if (exchangePrefix === 'NAG') return `${cleanCode}.NAG`;
+        if (exchangePrefix === 'FSE') return `${cleanCode}.FSE`;
+        if (exchangePrefix === 'SAP') return `${cleanCode}.SAP`;
+        return `${cleanCode}.T`;
+      case 'IN':
+        return exchangePrefix === 'BSE' ? `${cleanCode}.BO` : `${cleanCode}.NS`;
+      case 'UK':
+        return `${cleanCode}.L`;
+      default:
+        return cleanCode;
+    }
+  }
+
+  public normalizeExchangeTag(rawExchange: string, code: string, region: MarketRegion, isEgx30 = false, isEgx70 = false, marketCap = 0): string {
+    const upEx = rawExchange.toUpperCase().trim();
+    if (region === 'EGX') {
+      const nilexSet = new Set(['MBRC', 'RTVC', 'UNIP', 'ICFC', 'IEEC', 'BIOC', 'AIFI', 'EGTI', 'NDRL', 'MOIL', 'UPMS', 'FERT', 'ELKA']);
+      if (upEx === 'NILEX' || nilexSet.has(code.toUpperCase()) || (!isEgx30 && !isEgx70 && marketCap > 0 && marketCap < 450_000_000)) {
+        return 'NILEX';
+      }
+      return 'EGX';
+    }
+    if (region === 'SA') {
+      if (upEx === 'NOMU' || /^9[5-9]\d{2}$/.test(code.trim())) return 'NOMU';
+      return 'TADAWUL';
+    }
+    if (region === 'HK') {
+      if (upEx === 'GEM' || /^8\d{3}$/.test(code.trim())) return 'GEM';
+      return 'HKEX';
+    }
+    if (region === 'UK') {
+      return 'LSE';
+    }
+    return upEx || region;
+  }
+
+  public async fetchTradingViewIntlTicker(symbol: string): Promise<TradingViewSessionRow | null> {
+    const up = symbol.trim().toUpperCase();
+    let endpoint = 'https://scanner.tradingview.com/global/scan';
+    let tvTickers: string[] = [];
+
+    if (up.endsWith('.US')) {
+      endpoint = 'https://scanner.tradingview.com/america/scan';
+      const c = up.replace(/\.US$/, '');
+      tvTickers = [`NASDAQ:${c}`, `NYSE:${c}`, `AMEX:${c}`];
+    } else if (up.endsWith('.SR')) {
+      endpoint = 'https://scanner.tradingview.com/ksa/scan';
+      const c = up.replace(/\.SR$/, '');
+      tvTickers = [`TADAWUL:${c}`];
+    } else if (up.endsWith('.DFM') || up.endsWith('.ADX') || up.endsWith('.ND')) {
+      endpoint = 'https://scanner.tradingview.com/uae/scan';
+      const [c, ex] = up.split('.');
+      const tvEx = ex === 'ND' ? 'NASDAQDUBAI' : ex;
+      tvTickers = [`${tvEx}:${c}`, `DFM:${c}`, `ADX:${c}`, `NASDAQDUBAI:${c}`];
+    } else if (up.endsWith('.SS') || up.endsWith('.SZ')) {
+      endpoint = 'https://scanner.tradingview.com/china/scan';
+      const [c, ex] = up.split('.');
+      tvTickers = [`${ex === 'SS' ? 'SSE' : 'SZSE'}:${c}`];
+    } else if (up.endsWith('.HK')) {
+      endpoint = 'https://scanner.tradingview.com/hongkong/scan';
+      const c = String(Number(up.replace(/\.HK$/, '')));
+      tvTickers = [`HKEX:${c}`];
+    } else if (up.endsWith('.T') || up.endsWith('.NAG') || up.endsWith('.FSE') || up.endsWith('.SAP')) {
+      endpoint = 'https://scanner.tradingview.com/japan/scan';
+      const [c, ex] = up.split('.');
+      const tvEx = ex === 'T' ? 'TSE' : ex;
+      tvTickers = [`${tvEx}:${c}`, `TSE:${c}`];
+    } else if (up.endsWith('.NS') || up.endsWith('.BO')) {
+      endpoint = 'https://scanner.tradingview.com/india/scan';
+      const [c, ex] = up.split('.');
+      tvTickers = [`${ex === 'NS' ? 'NSE' : 'BSE'}:${c}`];
+    } else if (up.endsWith('.L')) {
+      endpoint = 'https://scanner.tradingview.com/uk/scan';
+      const c = up.replace(/\.L$/, '');
+      tvTickers = [`LSE:${c}`, `LSIN:${c}`];
+    } else {
+      return null;
+    }
+
+    const cols = this.getTradingViewFundamentalColumns();
+    try {
+      const { data } = await this.fetchWithCacheAndDedupe<TradingViewSessionRow | null>(
+        'tradingview-egypt-scan',
+        `tv:intl:single:${up}`,
+        1000 * 60 * 3,
+        async () => {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ symbols: { tickers: tvTickers }, columns: cols }),
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!res.ok) return null;
+          const json = (await res.json()) as { data?: { s?: string; d?: unknown[] }[] };
+          const first = json.data?.[0];
+          if (!first) return null;
+          const mapped = this.mapTradingViewRow(first);
+          return { ...mapped, symbol: up };
+        },
+        { emptyTtlMs: 60_000 },
+      );
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  private async scanTvExchangeSlice(
+    endpoint: string,
+    filter: { left: string; operation: string; right: string | string[] | boolean }[],
+    cols: string[],
+    rangeEnd: number,
+  ): Promise<{ rows: { s?: string; d?: unknown[] }[]; totalCount: number }> {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filter,
+          options: { lang: 'en' },
+          columns: cols,
+          sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+          range: [0, rangeEnd],
+        }),
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!res.ok) return { rows: [], totalCount: 0 };
+      const j = (await res.json()) as { data?: { s?: string; d?: unknown[] }[]; totalCount?: number };
+      return {
+        rows: j.data ?? [],
+        totalCount: Number(j.totalCount ?? (j.data?.length ?? 0)),
+      };
+    } catch {
+      return { rows: [], totalCount: 0 };
+    }
+  }
+
+  public async fetchRegionalLiveMarketSnapshot(
+    region: MarketRegion,
+    limit = 1400,
+    egxArchiveStocks: StockSnapshot[] = [],
+  ): Promise<RegionalMarketSnapshot> {
+    const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.US;
+    const schedule = computeMarketSchedule(region);
+    const cols = this.getTradingViewFundamentalColumns();
+    const todayStr = schedule.localDateStr;
+
+    const mapTvRowsToStocks = (
+      rows: { s?: string; d?: unknown[] }[],
+      targetRegion: MarketRegion,
+      fallbackByCode: Map<string, StockSnapshot>,
+    ): StockSnapshot[] => {
+      return rows
+        .map((item): StockSnapshot | null => {
+          const rawSym = String(item.s ?? '');
+          const mapped = this.mapTradingViewRow(item);
+          if (!mapped.code || mapped.close <= 0) return null;
+          const sym = this.toRegionalSymbol(rawSym, mapped.code, targetRegion);
+          const fb = fallbackByCode.get(mapped.code.toUpperCase());
+          const prev = mapped.close - mapped.changeAbs;
+          const rawEx = rawSym.includes(':') ? rawSym.split(':')[0] : profile.exchangeName;
+          const exchange = this.normalizeExchangeTag(
+            rawEx,
+            mapped.code,
+            targetRegion,
+            fb?.isEgx30 ?? false,
+            fb?.isEgx70 ?? false,
+            Math.round(mapped.marketCap ?? fb?.marketCap ?? 0),
+          );
+          return {
+            symbol: sym,
+            code: mapped.code,
+            exchange,
+            name: mapped.description || fb?.name || mapped.code,
+            nameAr: fb?.nameAr ?? '',
+            type: 'EQUITY',
+            isEgx30: fb?.isEgx30 ?? false,
+            isShariah: fb?.isShariah ?? false,
+            isEgx70: fb?.isEgx70 ?? false,
+            date: todayStr,
+            open: mapped.open > 0 ? mapped.open : mapped.close,
+            high: mapped.high > 0 ? mapped.high : mapped.close,
+            low: mapped.low > 0 ? mapped.low : mapped.close,
+            close: mapped.close,
+            previousClose: prev > 0 ? Number(prev.toFixed(4)) : mapped.close,
+            change: Number(mapped.changeAbs.toFixed(4)),
+            changePercent: Number(mapped.changePercent.toFixed(2)),
+            change5dPercent: mapped.perfWeek !== null ? Number(mapped.perfWeek.toFixed(2)) : (fb?.change5dPercent ?? 0),
+            volume: Math.round(mapped.volume),
+            currency: profile.currencyCode,
+            dollarVolume: Math.round(mapped.turnover > 0 ? mapped.turnover : mapped.close * mapped.volume),
+            marketCap: Math.round(mapped.marketCap ?? fb?.marketCap ?? 0),
+            beta: fb?.beta ?? 1.0,
+            ema50: fb?.ema50 ?? null,
+            ema200: fb?.ema200 ?? null,
+            high52w: fb?.high52w ?? mapped.high,
+            low52w: fb?.low52w ?? mapped.low,
+            avgVol14d: fb?.avgVol14d ?? null,
+            avgVol50d: fb?.avgVol50d ?? null,
+            avgVol200d: fb?.avgVol200d ?? null,
+            relVolume: fb?.relVolume ?? 1.05,
+            sector: mapped.sector ?? fb?.sector ?? 'Equities',
+            industry: mapped.industry ?? fb?.industry ?? 'Diversified',
+            dividendYield: mapped.dividendYield ?? fb?.dividendYield ?? null,
+            eps: mapped.eps ?? fb?.eps ?? null,
+            peRatio: mapped.peRatio ?? fb?.peRatio ?? null,
+            dataSource: `TradingView ${targetRegion} Live`,
+            dataQualityFlag: 'VERIFIED',
+            logoid: mapped.logoid ?? fb?.logoid ?? null,
+          };
+        })
+        .filter((x): x is StockSnapshot => x !== null);
+    };
+
+    const idxConfig: Record<MarketRegion, { endpoint: string; indexTicker: string; yahooIndex: string }> = {
+      EGX: { endpoint: 'https://scanner.tradingview.com/egypt/scan', indexTicker: 'EGX:EGX30', yahooIndex: '^CASE30' },
+      US: { endpoint: 'https://scanner.tradingview.com/america/scan', indexTicker: 'SP:SPX', yahooIndex: '^GSPC' },
+      SA: { endpoint: 'https://scanner.tradingview.com/ksa/scan', indexTicker: 'TADAWUL:TASI', yahooIndex: '^TASI.SR' },
+      UAE: { endpoint: 'https://scanner.tradingview.com/uae/scan', indexTicker: 'DFM:DFMGI', yahooIndex: 'DFMGI.AE' },
+      CN: { endpoint: 'https://scanner.tradingview.com/china/scan', indexTicker: 'SSE:000300', yahooIndex: '000300.SS' },
+      HK: { endpoint: 'https://scanner.tradingview.com/global/scan', indexTicker: 'HSI:HSI', yahooIndex: '^HSI' },
+      JP: { endpoint: 'https://scanner.tradingview.com/global/scan', indexTicker: 'TVC:NI225', yahooIndex: '^N225' },
+      IN: { endpoint: 'https://scanner.tradingview.com/india/scan', indexTicker: 'NSE:NIFTY', yahooIndex: '^NSEI' },
+      UK: { endpoint: 'https://scanner.tradingview.com/global/scan', indexTicker: 'TVC:UKX', yahooIndex: '^FTSE' },
+    };
+    const icfg = idxConfig[region];
+    const cacheTtlMs = schedule.isOpen ? 1000 * 15 : 1000 * 60 * 3;
+
+    try {
+      const { data } = await this.fetchWithCacheAndDedupe<RegionalMarketSnapshot>(
+        'tradingview-egypt-scan',
+        `tv:region:v3:${region}:${limit}`,
+        cacheTtlMs,
+        async () => {
+          const fallbackPool = region === 'EGX' && egxArchiveStocks.length > 0 ? egxArchiveStocks : profile.stocks;
+          const fallbackMap = new Map(fallbackPool.map((s) => [s.code.toUpperCase(), s]));
+
+          // Multi-exchange parallel scans covering EVERY exchange of the country
+          let exchangeScans: Promise<{ exchangeId: string; rows: { s?: string; d?: unknown[] }[]; totalCount: number }>[] = [];
+          if (region === 'EGX') {
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/egypt/scan', [], cols, Math.min(limit, 350)).then((r) => ({ exchangeId: 'EGX', ...r })),
+            ];
+          } else if (region === 'US') {
+            const perEx = limit <= 50 ? limit : 500;
+            const amexEx = limit <= 50 ? limit : 300;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/america/scan', [
+                { left: 'exchange', operation: 'equal', right: 'NASDAQ' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+                { left: 'is_primary', operation: 'equal', right: true },
+              ], cols, perEx).then((r) => ({ exchangeId: 'NASDAQ', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/america/scan', [
+                { left: 'exchange', operation: 'equal', right: 'NYSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+                { left: 'is_primary', operation: 'equal', right: true },
+              ], cols, perEx).then((r) => ({ exchangeId: 'NYSE', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/america/scan', [
+                { left: 'exchange', operation: 'equal', right: 'AMEX' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr', 'fund'] },
+              ], cols, amexEx).then((r) => ({ exchangeId: 'AMEX', ...r })),
+            ];
+          } else if (region === 'SA') {
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/ksa/scan', [
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, Math.max(limit, 500)).then((r) => ({ exchangeId: 'TADAWUL', ...r })),
+            ];
+          } else if (region === 'UAE') {
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/uae/scan', [], cols, Math.max(limit, 300)).then((r) => ({ exchangeId: 'UAE', ...r })),
+            ];
+          } else if (region === 'CN') {
+            const aLimit = limit <= 50 ? limit : 600;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/china/scan', [
+                { left: 'exchange', operation: 'equal', right: 'SSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, aLimit).then((r) => ({ exchangeId: 'SSE', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/china/scan', [
+                { left: 'exchange', operation: 'equal', right: 'SZSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, aLimit).then((r) => ({ exchangeId: 'SZSE', ...r })),
+            ];
+          } else if (region === 'HK') {
+            const hkLimit = limit <= 50 ? limit : 950;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/hongkong/scan', [
+                { left: 'exchange', operation: 'equal', right: 'HKEX' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+                { left: 'is_primary', operation: 'equal', right: true },
+              ], cols, hkLimit).then((r) => ({ exchangeId: 'HKEX', ...r })),
+            ];
+          } else if (region === 'JP') {
+            const tseLimit = limit <= 50 ? limit : 850;
+            const regLimit = limit <= 50 ? 25 : 220;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/japan/scan', [
+                { left: 'exchange', operation: 'equal', right: 'TSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, tseLimit).then((r) => ({ exchangeId: 'TSE', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/japan/scan', [
+                { left: 'exchange', operation: 'equal', right: 'NAG' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, regLimit).then((r) => ({ exchangeId: 'NAG', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/japan/scan', [
+                { left: 'exchange', operation: 'equal', right: 'FSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, regLimit).then((r) => ({ exchangeId: 'FSE', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/japan/scan', [
+                { left: 'exchange', operation: 'equal', right: 'SAP' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, regLimit).then((r) => ({ exchangeId: 'SAP', ...r })),
+            ];
+          } else if (region === 'IN') {
+            const nseLimit = limit <= 50 ? limit : 750;
+            const bseLimit = limit <= 50 ? limit : 450;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/india/scan', [
+                { left: 'exchange', operation: 'equal', right: 'NSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, nseLimit).then((r) => ({ exchangeId: 'NSE', ...r })),
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/india/scan', [
+                { left: 'exchange', operation: 'equal', right: 'BSE' },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, bseLimit).then((r) => ({ exchangeId: 'BSE', ...r })),
+            ];
+          } else if (region === 'UK') {
+            const lseLimit = limit <= 50 ? limit : 950;
+            exchangeScans = [
+              this.scanTvExchangeSlice('https://scanner.tradingview.com/uk/scan', [
+                { left: 'exchange', operation: 'in_range', right: ['LSE', 'LSIN'] },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ], cols, lseLimit).then((r) => ({ exchangeId: 'LSE', ...r })),
+            ];
+          }
+
+          const [scanResults, idxRes, yahooIdxRes, fxRes] = await Promise.all([
+            Promise.all(exchangeScans),
+            fetch(icfg.endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                symbols: { tickers: [icfg.indexTicker] },
+                columns: ['name', 'close', 'change', 'open', 'high', 'low', 'description'],
+              }),
+              signal: AbortSignal.timeout(5000),
+            }).catch(() => null),
+            fetch(
+              `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
+                icfg.yahooIndex,
+              )}?range=5d&interval=1d`,
+              { headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' }, signal: AbortSignal.timeout(5000) },
+            ).catch(() => null),
+            fetch('https://scanner.tradingview.com/global/scan', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                symbols: {
+                  tickers: [
+                    'FX_IDC:USDEGP',
+                    'FX_IDC:USDSAR',
+                    'FX_IDC:USDAED',
+                    'FX_IDC:USDCNY',
+                    'FX_IDC:USDHKD',
+                    'FX_IDC:USDJPY',
+                    'FX_IDC:USDINR',
+                    'FX_IDC:USDGBP',
+                  ],
+                },
+                columns: ['name', 'close'],
+              }),
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null),
+          ]);
+
+          const mergedBySym = new Map<string, StockSnapshot>();
+          const tvTotalByExchange = new Map<string, number>();
+
+          for (const scan of scanResults) {
+            if (
+              scan.totalCount > 0 &&
+              ['NASDAQ', 'NYSE', 'AMEX', 'SSE', 'SZSE', 'HKEX', 'TSE', 'NAG', 'FSE', 'SAP', 'NSE', 'BSE', 'LSE'].includes(scan.exchangeId)
+            ) {
+              tvTotalByExchange.set(scan.exchangeId, scan.totalCount);
+            }
+            const parsed = mapTvRowsToStocks(scan.rows, region, fallbackMap);
+            for (const st of parsed) {
+              if (!mergedBySym.has(st.symbol)) {
+                mergedBySym.set(st.symbol, st);
+              }
+            }
+          }
+
+          // Merge fallback / local archive items if absent (e.g. EGX 265 archive stocks)
+          for (const fb of fallbackPool) {
+            if (!mergedBySym.has(fb.symbol)) {
+              mergedBySym.set(fb.symbol, {
+                ...fb,
+                exchange: this.normalizeExchangeTag(
+                  fb.exchange,
+                  fb.code,
+                  region,
+                  fb.isEgx30,
+                  fb.isEgx70,
+                  fb.marketCap ?? 0,
+                ),
+              });
+            }
+          }
+
+          const liveStocks = Array.from(mergedBySym.values()).sort(
+            (a, b) => (b.dollarVolume || 0) - (a.dollarVolume || 0),
+          );
+
+          // Mark regional heavyweight leaders as isEgx30=true for Index Leaders filter
+          if (region !== 'EGX') {
+            liveStocks.slice(0, 30).forEach((s) => {
+              s.isEgx30 = true;
+            });
+          }
+
+          // Build per-country exchange directory counts
+          const exCounts = new Map<string, number>();
+          for (const s of liveStocks) {
+            exCounts.set(s.exchange, (exCounts.get(s.exchange) ?? 0) + 1);
+          }
+          const exchanges = (COUNTRY_EXCHANGES[region] ?? []).map((def) => ({
+            id: def.id,
+            name: def.name,
+            nameAr: def.nameAr,
+            count: exCounts.get(def.id) ?? 0,
+            totalCount: tvTotalByExchange.get(def.id) ?? exCounts.get(def.id) ?? 0,
+          }));
+          const totalListedCount = Math.max(
+            liveStocks.length,
+            Array.from(tvTotalByExchange.values()).reduce((a, b) => a + b, 0),
+          );
+
+          // Parse Benchmark Index Quote
+          let idxClose = profile.mainIndexClose;
+          let idxChgPct = profile.mainIndexChangePct;
+          if (idxRes && idxRes.ok) {
+            const j = (await idxRes.json()) as { data?: { d?: unknown[] }[] };
+            const d = j.data?.[0]?.d;
+            if (d && typeof d[1] === 'number' && d[1] > 0) {
+              idxClose = Number(d[1].toFixed(2));
+              idxChgPct = Number((Number(d[2] ?? 0)).toFixed(2));
+            }
+          } else if (yahooIdxRes && yahooIdxRes.ok) {
+            const yj = (await yahooIdxRes.json()) as {
+              chart?: { result?: { meta?: { regularMarketPrice?: number; chartPreviousClose?: number } }[] };
+            };
+            const meta = yj.chart?.result?.[0]?.meta;
+            if (meta?.regularMarketPrice && meta.regularMarketPrice > 0) {
+              idxClose = Number(meta.regularMarketPrice.toFixed(2));
+              const prev = meta.chartPreviousClose ?? idxClose;
+              if (prev > 0) idxChgPct = Number((((idxClose - prev) / prev) * 100).toFixed(2));
+            }
+          }
+
+          let usdEgp = 54.07;
+          let rateToUsd = profile.rateToUsd;
+          if (fxRes && fxRes.ok) {
+            const fj = (await fxRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
+            for (const item of fj.data ?? []) {
+              const s = String(item.s ?? '');
+              const val = Number(item.d?.[1] ?? 0);
+              if (!Number.isFinite(val) || val <= 0) continue;
+              if (s.includes('USDEGP')) usdEgp = Number(val.toFixed(2));
+              if (region === 'SA' && s.includes('USDSAR')) rateToUsd = Number(val.toFixed(3));
+              if (region === 'UAE' && s.includes('USDAED')) rateToUsd = Number(val.toFixed(3));
+              if (region === 'CN' && s.includes('USDCNY')) rateToUsd = Number(val.toFixed(3));
+              if (region === 'HK' && s.includes('USDHKD')) rateToUsd = Number(val.toFixed(3));
+              if (region === 'JP' && s.includes('USDJPY')) rateToUsd = Number(val.toFixed(2));
+              if (region === 'IN' && s.includes('USDINR')) rateToUsd = Number(val.toFixed(2));
+              if (region === 'UK' && s.includes('USDGBP')) rateToUsd = Number(val.toFixed(4));
+            }
+          }
+
+          const sectorMap = new Map<string, StockSnapshot[]>();
+          for (const st of liveStocks) {
+            const list = sectorMap.get(st.sector) ?? [];
+            list.push(st);
+            sectorMap.set(st.sector, list);
+          }
+          const liveSectors: SectorSummary[] = Array.from(sectorMap.entries())
+            .map(([sector, items]) => {
+              const totalTurnover = items.reduce((a, b) => a + b.dollarVolume, 0);
+              const totalTurnoverEGP = Math.round((totalTurnover / Math.max(rateToUsd, 0.01)) * usdEgp);
+              const wSum = items.reduce((a, b) => a + b.changePercent * Math.max(b.dollarVolume, 1), 0);
+              const dSum = items.reduce((a, b) => a + Math.max(b.dollarVolume, 1), 0);
+              const w5Sum = items.reduce((a, b) => a + b.change5dPercent * Math.max(b.dollarVolume, 1), 0);
+              const leader = [...items].sort((a, b) => b.dollarVolume - a.dollarVolume)[0];
+              return {
+                sector,
+                leaderSymbol: leader?.symbol ?? '',
+                stockCount: items.length,
+                totalTurnoverEGP,
+                weightedChange1dPct: dSum > 0 ? Number((wSum / dSum).toFixed(2)) : 0,
+                weightedChange5dPct: dSum > 0 ? Number((w5Sum / dSum).toFixed(2)) : 0,
+                advancers: items.filter((s) => s.changePercent > 0).length,
+                decliners: items.filter((s) => s.changePercent < 0).length,
+              };
+            })
+            .sort((a, b) => b.totalTurnoverEGP - a.totalTurnoverEGP);
+
+          const totalTurnoverLocal = liveStocks.reduce((a, b) => a + b.dollarVolume, 0);
+          const fmtTurnover =
+            totalTurnoverLocal >= 1e12
+              ? `${(totalTurnoverLocal / 1e12).toFixed(2)}T ${profile.currencyCode}`
+              : totalTurnoverLocal >= 1e9
+                ? `${(totalTurnoverLocal / 1e9).toFixed(2)}B ${profile.currencyCode}`
+                : `${(totalTurnoverLocal / 1e6).toFixed(1)}M ${profile.currencyCode}`;
+
+          return {
+            region,
+            asOfDate: todayStr,
+            fetchedAt: new Date().toISOString(),
+            feedStatus: scanResults.some((s) => s.rows.length > 0) ? 'LIVE' : 'CACHED_FALLBACK',
+            mainIndexSymbol: profile.mainIndexSymbol,
+            mainIndexName: profile.mainIndexName,
+            mainIndexClose: idxClose,
+            mainIndexChangePct: idxChgPct,
+            currencyCode: profile.currencyCode,
+            rateToUsd,
+            usdEgpRate: usdEgp,
+            turnoverLocalFormatted: totalTurnoverLocal > 0 ? fmtTurnover : profile.turnoverLocalFormatted,
+            advancers: liveStocks.filter((s) => s.changePercent > 0).length,
+            decliners: liveStocks.filter((s) => s.changePercent < 0).length,
+            unchanged: liveStocks.filter((s) => s.changePercent === 0).length,
+            stocks: liveStocks,
+            sectors: liveSectors.length > 0 ? liveSectors : profile.sectors,
+            schedule,
+            exchanges,
+            totalListedCount,
+          };
+        },
+        { emptyTtlMs: 30_000 },
+      );
+      return data;
+    } catch {
+      return {
+        region,
+        asOfDate: schedule.localDateStr,
+        fetchedAt: new Date().toISOString(),
+        feedStatus: 'CACHED_FALLBACK',
+        mainIndexSymbol: profile.mainIndexSymbol,
+        mainIndexName: profile.mainIndexName,
+        mainIndexClose: profile.mainIndexClose,
+        mainIndexChangePct: profile.mainIndexChangePct,
+        currencyCode: profile.currencyCode,
+        rateToUsd: profile.rateToUsd,
+        usdEgpRate: 54.07,
+        turnoverLocalFormatted: profile.turnoverLocalFormatted,
+        advancers: profile.advancers,
+        decliners: profile.decliners,
+        unchanged: profile.unchanged,
+        stocks: profile.stocks,
+        sectors: profile.sectors,
+        schedule,
+        exchanges: (COUNTRY_EXCHANGES[region] ?? []).map((def) => ({
+          id: def.id,
+          name: def.name,
+          nameAr: def.nameAr,
+          count: profile.stocks.filter((s) => s.exchange === def.id).length,
+        })),
+        totalListedCount: profile.stocks.length,
+      };
+    }
+  }
+
+  public async searchRegionalStocks(region: MarketRegion, query: string): Promise<StockSnapshot[]> {
+    const cleanQ = query.trim();
+    if (!cleanQ) return [];
+    const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.US;
+    const cols = this.getTradingViewFundamentalColumns();
+    const endpointsByRegion: Record<MarketRegion, string[]> = {
+      EGX: ['https://scanner.tradingview.com/egypt/scan'],
+      US: ['https://scanner.tradingview.com/america/scan'],
+      SA: ['https://scanner.tradingview.com/ksa/scan'],
+      UAE: ['https://scanner.tradingview.com/uae/scan'],
+      CN: ['https://scanner.tradingview.com/china/scan'],
+      HK: ['https://scanner.tradingview.com/hongkong/scan'],
+      JP: ['https://scanner.tradingview.com/japan/scan'],
+      IN: ['https://scanner.tradingview.com/india/scan'],
+      UK: ['https://scanner.tradingview.com/uk/scan'],
+    };
+    const endpoints = endpointsByRegion[region] ?? ['https://scanner.tradingview.com/america/scan'];
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    const results = await Promise.all(
+      endpoints.map(async (ep) => {
+        try {
+          const res = await fetch(ep, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filter: [
+                { left: 'name,description', operation: 'match', right: cleanQ },
+                { left: 'type', operation: 'in_range', right: ['stock', 'dr'] },
+              ],
+              options: { lang: 'en' },
+              columns: cols,
+              sort: { sortBy: 'Value.Traded', sortOrder: 'desc' },
+              range: [0, 40],
+            }),
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!res.ok) return [];
+          const j = (await res.json()) as { data?: { s?: string; d?: unknown[] }[] };
+          return j.data ?? [];
+        } catch {
+          return [];
+        }
+      }),
+    );
+
+    const out: StockSnapshot[] = [];
+    const seen = new Set<string>();
+    for (const rows of results) {
+      for (const item of rows) {
+        const rawSym = String(item.s ?? '');
+        const mapped = this.mapTradingViewRow(item);
+        if (!mapped.code || mapped.close <= 0) continue;
+        const sym = this.toRegionalSymbol(rawSym, mapped.code, region);
+        if (seen.has(sym)) continue;
+        seen.add(sym);
+        const rawEx = rawSym.includes(':') ? rawSym.split(':')[0] : profile.exchangeName;
+        const exchange = this.normalizeExchangeTag(rawEx, mapped.code, region, false, false, mapped.marketCap ?? 0);
+        const prev = mapped.close - mapped.changeAbs;
+        out.push({
+          symbol: sym,
+          code: mapped.code,
+          exchange,
+          name: mapped.description || mapped.code,
+          nameAr: '',
+          type: 'EQUITY',
+          isEgx30: false,
+          isShariah: false,
+          isEgx70: false,
+          date: todayStr,
+          open: mapped.open > 0 ? mapped.open : mapped.close,
+          high: mapped.high > 0 ? mapped.high : mapped.close,
+          low: mapped.low > 0 ? mapped.low : mapped.close,
+          close: mapped.close,
+          previousClose: prev > 0 ? Number(prev.toFixed(4)) : mapped.close,
+          change: Number(mapped.changeAbs.toFixed(4)),
+          changePercent: Number(mapped.changePercent.toFixed(2)),
+          change5dPercent: mapped.perfWeek !== null ? Number(mapped.perfWeek.toFixed(2)) : 0,
+          volume: Math.round(mapped.volume),
+          currency: profile.currencyCode,
+          dollarVolume: Math.round(mapped.turnover > 0 ? mapped.turnover : mapped.close * mapped.volume),
+          marketCap: Math.round(mapped.marketCap ?? 0),
+          beta: 1.0,
+          ema50: null,
+          ema200: null,
+          high52w: mapped.high,
+          low52w: mapped.low,
+          avgVol14d: null,
+          avgVol50d: null,
+          avgVol200d: null,
+          relVolume: 1.0,
+          sector: mapped.sector ?? 'Equities',
+          industry: mapped.industry ?? 'Diversified',
+          dividendYield: mapped.dividendYield ?? null,
+          eps: mapped.eps ?? null,
+          peRatio: mapped.peRatio ?? null,
+          dataSource: `TradingView ${region} Search`,
+          dataQualityFlag: 'VERIFIED',
+          logoid: mapped.logoid ?? null,
+        });
+      }
+    }
+    return out;
+  }
+
+  public async fetchLiveCommoditiesAndFx(): Promise<{
+    usdEgp: number;
+    eurEgp: number;
+    sarUsd: number;
+    aedUsd: number;
+    cnyUsd: number;
+    hkdUsd: number;
+    jpyUsd: number;
+    inrUsd: number;
+    gbpUsd: number;
+    quotes: Record<string, { priceUsd: number; change24hPct: number; high24hUsd: number; low24hUsd: number }>;
+  }> {
+    const defaults = {
+      usdEgp: 54.07,
+      eurEgp: 58.9,
+      sarUsd: 3.75,
+      aedUsd: 3.6725,
+      cnyUsd: 7.24,
+      hkdUsd: 7.834,
+      jpyUsd: 160.68,
+      inrUsd: 84.85,
+      gbpUsd: 0.77,
+      quotes: {
+        'gold-spot': { priceUsd: 2685.4, change24hPct: 0.68, high24hUsd: 2694.1, low24hUsd: 2668.5 },
+        'silver-spot': { priceUsd: 31.85, change24hPct: 1.42, high24hUsd: 32.15, low24hUsd: 31.3 },
+        'platinum-spot': { priceUsd: 948.5, change24hPct: -0.35, high24hUsd: 956.0, low24hUsd: 942.2 },
+        'palladium-spot': { priceUsd: 982.0, change24hPct: 0.95, high24hUsd: 994.5, low24hUsd: 971.0 },
+        'copper-spot': { priceUsd: 4.18, change24hPct: 0.82, high24hUsd: 4.23, low24hUsd: 4.14 },
+        'brent-crude': { priceUsd: 72.6, change24hPct: 1.15, high24hUsd: 73.4, low24hUsd: 71.8 },
+        'wti-crude': { priceUsd: 68.8, change24hPct: 1.08, high24hUsd: 69.5, low24hUsd: 67.9 },
+        'nat-gas': { priceUsd: 3.12, change24hPct: 2.35, high24hUsd: 3.21, low24hUsd: 3.04 },
+      } as Record<string, { priceUsd: number; change24hPct: number; high24hUsd: number; low24hUsd: number }>,
+    };
+
+    try {
+      const { data } = await this.fetchWithCacheAndDedupe(
+        'tradingview-egypt-scan',
+        'tv:global:commodities_fx_v2',
+        1000 * 5, // 5s live refresh cache when markets are open
+        async () => {
+          const [tvRes, brentRes, wtiRes] = await Promise.all([
+            fetch('https://scanner.tradingview.com/global/scan', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                symbols: {
+                  tickers: [
+                    'TVC:GOLD',
+                    'TVC:SILVER',
+                    'TVC:PLATINUM',
+                    'TVC:PALLADIUM',
+                    'COMEX:HG1!',
+                    'TVC:UKOIL',
+                    'TVC:USOIL',
+                    'NYMEX:NG1!',
+                    'FX_IDC:USDEGP',
+                    'FX_IDC:EUREGP',
+                    'FX_IDC:USDSAR',
+                    'FX_IDC:USDAED',
+                    'FX_IDC:USDCNY',
+                    'FX_IDC:USDHKD',
+                    'FX_IDC:USDJPY',
+                    'FX_IDC:USDINR',
+                    'FX_IDC:USDGBP',
+                  ],
+                },
+                columns: ['name', 'close', 'change', 'high', 'low'],
+              }),
+              signal: AbortSignal.timeout(5500),
+            }).catch(() => null),
+            fetch('https://query1.finance.yahoo.com/v8/finance/chart/BZ=F?range=2d&interval=1d', {
+              headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' },
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null),
+            fetch('https://query1.finance.yahoo.com/v8/finance/chart/CL=F?range=2d&interval=1d', {
+              headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' },
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null),
+          ]);
+
+          const out = {
+            ...defaults,
+            quotes: { ...defaults.quotes },
+          };
+
+          const tvMap: Record<string, string> = {
+            'TVC:GOLD': 'gold-spot',
+            'TVC:SILVER': 'silver-spot',
+            'TVC:PLATINUM': 'platinum-spot',
+            'TVC:PALLADIUM': 'palladium-spot',
+            'COMEX:HG1!': 'copper-spot',
+            'TVC:UKOIL': 'brent-crude',
+            'TVC:USOIL': 'wti-crude',
+            'NYMEX:NG1!': 'nat-gas',
+          };
+
+          if (tvRes && tvRes.ok) {
+            const j = (await tvRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
+            for (const item of j.data ?? []) {
+              const s = String(item.s ?? '');
+              const close = Number(item.d?.[1] ?? 0);
+              const chg = Number(item.d?.[2] ?? 0);
+              const high = Number(item.d?.[3] ?? close);
+              const low = Number(item.d?.[4] ?? close);
+              if (!Number.isFinite(close) || close <= 0) continue;
+
+              if (s === 'FX_IDC:USDEGP') out.usdEgp = Number(close.toFixed(2));
+              else if (s === 'FX_IDC:EUREGP') out.eurEgp = Number(close.toFixed(2));
+              else if (s === 'FX_IDC:USDSAR') out.sarUsd = Number(close.toFixed(3));
+              else if (s === 'FX_IDC:USDAED') out.aedUsd = Number(close.toFixed(4));
+              else if (s === 'FX_IDC:USDCNY') out.cnyUsd = Number(close.toFixed(3));
+              else if (s === 'FX_IDC:USDHKD') out.hkdUsd = Number(close.toFixed(3));
+              else if (s === 'FX_IDC:USDJPY') out.jpyUsd = Number(close.toFixed(2));
+              else if (s === 'FX_IDC:USDINR') out.inrUsd = Number(close.toFixed(2));
+              else if (s === 'FX_IDC:USDGBP') out.gbpUsd = Number(close.toFixed(4));
+              else if (tvMap[s]) {
+                out.quotes[tvMap[s]] = {
+                  priceUsd: Number(close.toFixed(3)),
+                  change24hPct: Number(chg.toFixed(2)),
+                  high24hUsd: Number((high > 0 ? high : close).toFixed(3)),
+                  low24hUsd: Number((low > 0 ? low : close).toFixed(3)),
+                };
+              }
+            }
+          }
+
+          const applyYahooOil = async (res: Response | null, assetId: string) => {
+            if (!res || !res.ok) return;
+            const yj = (await res.json()) as {
+              chart?: {
+                result?: {
+                  meta?: {
+                    regularMarketPrice?: number;
+                    chartPreviousClose?: number;
+                    regularMarketDayHigh?: number;
+                    regularMarketDayLow?: number;
+                  };
+                }[];
+              };
+            };
+            const m = yj.chart?.result?.[0]?.meta;
+            if (m?.regularMarketPrice && m.regularMarketPrice > 0) {
+              const prev = m.chartPreviousClose ?? m.regularMarketPrice;
+              const pct = prev > 0 ? ((m.regularMarketPrice - prev) / prev) * 100 : 0;
+              out.quotes[assetId] = {
+                priceUsd: Number(m.regularMarketPrice.toFixed(2)),
+                change24hPct: Number(pct.toFixed(2)),
+                high24hUsd: Number((m.regularMarketDayHigh ?? m.regularMarketPrice).toFixed(2)),
+                low24hUsd: Number((m.regularMarketDayLow ?? m.regularMarketPrice).toFixed(2)),
+              };
+            }
+          };
+
+          await Promise.all([applyYahooOil(brentRes, 'brent-crude'), applyYahooOil(wtiRes, 'wti-crude')]);
+
+          // Compute real-time 24K / 21K / 18K / 8g Gold Pound per gram USD equivalents from live Spot Gold!
+          const goldOz = out.quotes['gold-spot']?.priceUsd ?? 2685.4;
+          const goldChg = out.quotes['gold-spot']?.change24hPct ?? 0.68;
+          const gram24Usd = goldOz / 31.1034768;
+          const gram21Usd = gram24Usd * (21 / 24);
+          const gram18Usd = gram24Usd * (18 / 24);
+          const poundUsd = gram21Usd * 8;
+
+          out.quotes['gold-24k-eg'] = {
+            priceUsd: Number(gram24Usd.toFixed(3)),
+            change24hPct: goldChg,
+            high24hUsd: Number((gram24Usd * 1.006).toFixed(3)),
+            low24hUsd: Number((gram24Usd * 0.994).toFixed(3)),
+          };
+          out.quotes['gold-21k-eg'] = {
+            priceUsd: Number(gram21Usd.toFixed(3)),
+            change24hPct: goldChg,
+            high24hUsd: Number((gram21Usd * 1.006).toFixed(3)),
+            low24hUsd: Number((gram21Usd * 0.994).toFixed(3)),
+          };
+          out.quotes['gold-18k-eg'] = {
+            priceUsd: Number(gram18Usd.toFixed(3)),
+            change24hPct: goldChg,
+            high24hUsd: Number((gram18Usd * 1.006).toFixed(3)),
+            low24hUsd: Number((gram18Usd * 0.994).toFixed(3)),
+          };
+          out.quotes['gold-pound-eg'] = {
+            priceUsd: Number(poundUsd.toFixed(2)),
+            change24hPct: goldChg,
+            high24hUsd: Number((poundUsd * 1.006).toFixed(2)),
+            low24hUsd: Number((poundUsd * 0.994).toFixed(2)),
+          };
+
+          return out;
+        },
+      );
+      return data;
+    } catch {
+      return defaults;
     }
   }
 }

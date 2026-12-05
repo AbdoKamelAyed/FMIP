@@ -153,7 +153,7 @@ export const NewsSummarizerModal: React.FC<NewsSummarizerModalProps> = ({
                 <div className="space-y-1">
                   <div className="text-[10px] uppercase font-mono text-slate-400">Dominant Sectors</div>
                   <div className="text-xs font-mono font-semibold text-sky-600 dark:text-sky-400 truncate px-2">
-                    {analysis.topSectors.join(', ') || 'General EGX'}
+                    {analysis.topSectors.join(', ') || 'Broad Market'}
                   </div>
                 </div>
               </div>

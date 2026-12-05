@@ -18,14 +18,21 @@ import {
   decomposeTimeSeries,
   detectOutliers,
 } from '../engines/statisticalAnalysis.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
 export const StatisticalResearchPage: React.FC = () => {
-  const { stocks, overview, selectedSymbol } = useAppStore();
+  const { stocks, overview, selectedSymbol, marketRegion } = useAppStore();
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
+  const benchSym = regionProfile.mainIndexSymbol;
   const [targetSym, setTargetSym] = useState<string>(selectedSymbol || 'COMI.EGX');
   const [bars, setBars] = useState<NormalizedBar[]>([]);
   const [egxBars, setEgxBars] = useState<NormalizedBar[]>([]);
   const [fxBars, setFxBars] = useState<NormalizedBar[]>([]);
+
+  useEffect(() => {
+    if (selectedSymbol) setTargetSym(selectedSymbol);
+  }, [selectedSymbol, marketRegion]);
 
   const activeStock = useMemo(
     () => stocks.find((s) => s.symbol === targetSym),
@@ -42,7 +49,9 @@ export const StatisticalResearchPage: React.FC = () => {
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/market/bars?symbol=EGX30.INDX&timeframe=1d&limit=180').then((r) => r.json()),
+      fetch(`/api/market/bars?symbol=${encodeURIComponent(benchSym)}&timeframe=1d&limit=180`).then((r) =>
+        r.json(),
+      ),
       fetch('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=120').then((r) => r.json()),
     ])
       .then(([e, f]) => {
@@ -50,7 +59,7 @@ export const StatisticalResearchPage: React.FC = () => {
         setFxBars(f.bars ?? []);
       })
       .catch(() => {});
-  }, []);
+  }, [benchSym]);
 
   const returns = useMemo(() => computeLogReturns(bars.map((b) => b.close)), [bars]);
   const stats = useMemo(() => computeDescriptiveStats(returns), [returns]);
@@ -119,10 +128,10 @@ export const StatisticalResearchPage: React.FC = () => {
     const rEgx = computeLogReturns(egxBars.map((b) => b.close));
     const rFx = computeLogReturns(fxBars.map((b) => b.close));
     const len = Math.max(2, Math.min(rTarget.length || 2, rEgx.length || 2, rFx.length || 2));
-    const labelA = targetSym === 'EGX30.INDX' ? 'EGX30' : targetSym === 'USDEGP.FOREX' ? 'USD/EGP Spot' : targetSym;
+    const labelA = targetSym === benchSym ? benchSym.replace('.INDX', '') : targetSym === 'USDEGP.FOREX' ? 'USD/EGP Spot' : targetSym;
     const cm = computeCorrelationMatrix({
       [labelA]: rTarget.slice(-len),
-      'EGX30.INDX': rEgx.slice(-len),
+      [benchSym]: rEgx.slice(-len),
       'USD/EGP': rFx.slice(-len),
     });
     const cells: [number, number, number][] = [];
@@ -196,7 +205,7 @@ export const StatisticalResearchPage: React.FC = () => {
       <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CompanyLogo
-            code={targetSym.replace(/\.(EGX|INDX|FOREX)$/, '')}
+            code={targetSym.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
             symbol={targetSym}
             name={activeStock?.name}
             logoid={activeStock?.logoid}
@@ -219,7 +228,7 @@ export const StatisticalResearchPage: React.FC = () => {
             includeBenchmarks={true}
             className="w-72"
           />
-          {(['EGX30.INDX', 'USDEGP.FOREX'] as const).map((s) => (
+          {([benchSym, 'USDEGP.FOREX'] as const).map((s) => (
             <button
               key={s}
               type="button"
@@ -268,7 +277,7 @@ export const StatisticalResearchPage: React.FC = () => {
         </div>
 
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-2">
-          <div className="font-semibold">CAPM OLS Regression ({targetSym} vs EGX30)</div>
+          <div className="font-semibold">CAPM OLS Regression ({targetSym} vs {benchSym})</div>
           <div className="font-mono tabular-nums">
             Beta (Slope): {betaReg.slope.toFixed(3)} · R²: {betaReg.rSquared.toFixed(3)}
           </div>
@@ -288,7 +297,7 @@ export const StatisticalResearchPage: React.FC = () => {
           title={`Log-Return Frequency Histogram — ${targetSym}`}
           footer={{
             dataSource: `${targetSym} Archive / Live`,
-            lastUpdated: overview?.asOfDate ?? '2026-12-02',
+            lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: targetSym === 'USDEGP.FOREX' || targetSym === 'SHARIAH.INDX' ? '1M' : '1D',
             currency: 'LOG-RET',
             units: 'Frequency',
@@ -303,7 +312,7 @@ export const StatisticalResearchPage: React.FC = () => {
           subtitle="Sample standardized returns vs theoretical Normal quantiles"
           footer={{
             dataSource: 'FMIP Statistical Engine',
-            lastUpdated: overview?.asOfDate ?? '2026-12-02',
+            lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: 'Trailing 360 Bars',
             currency: 'Z-SCORE',
             units: 'Quantiles',
@@ -317,7 +326,7 @@ export const StatisticalResearchPage: React.FC = () => {
           title="ACF & PACF Correlogram (Lags 1–12)"
           footer={{
             dataSource: 'FMIP Statistical Engine',
-            lastUpdated: overview?.asOfDate ?? '2026-12-02',
+            lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: 'Lags 1–12',
             currency: 'CORR',
             units: 'Autocorrelation',
@@ -328,10 +337,10 @@ export const StatisticalResearchPage: React.FC = () => {
         </ChartFrame>
 
         <ChartFrame
-          title={`Cross-Asset Correlation Matrix (${targetSym}, EGX30, USD/EGP)`}
+          title={`Cross-Asset Correlation Matrix (${targetSym}, ${benchSym}, USD/EGP)`}
           footer={{
-            dataSource: `${targetSym} + EGX30 + USD/EGP`,
-            lastUpdated: overview?.asOfDate ?? '2026-12-02',
+            dataSource: `${targetSym} + ${benchSym} + USD/EGP`,
+            lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: 'Aligned Returns',
             currency: 'PEARSON R',
             units: '-1 to +1',
@@ -342,11 +351,11 @@ export const StatisticalResearchPage: React.FC = () => {
         </ChartFrame>
 
         <ChartFrame
-          title="K-Means Risk-Momentum Clustering (EGX Equities)"
+          title={`K-Means Risk-Momentum Clustering (${regionProfile.countryName} Equities)`}
           subtitle="4 clusters segmented by Beta vs 5-Day Return %"
           footer={{
-            dataSource: 'EGX_latest Archive',
-            lastUpdated: overview?.asOfDate ?? '2026-12-02',
+            dataSource: `${marketRegion} Live Equities`,
+            lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: '5D / Beta',
             currency: 'CLUSTER',
             units: 'Beta vs %',

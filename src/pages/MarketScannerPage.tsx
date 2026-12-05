@@ -1,18 +1,24 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BookmarkPlus } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { filterStocksByScanner } from '../engines/marketScanner.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import {
+  formatRegionalCompact,
+  formatRegionalPrice,
+  formatSignedPct,
+} from '../utils/formatters.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type { ScannerRuleSet } from '../shared/types.ts';
 
 export const MarketScannerPage: React.FC = () => {
   const navigate = useNavigate();
-  const { stocks, overview, currency, setSelectedSymbol } = useAppStore();
+  const { stocks, overview, liveTicks, marketRegion, currency, setSelectedSymbol } = useAppStore();
   const { savedScans, saveScannerPreset } = useFirebase();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
 
   const [presetName, setPresetName] = useState('');
   const [rules, setRules] = useState<ScannerRuleSet>({
@@ -27,12 +33,24 @@ export const MarketScannerPage: React.FC = () => {
     searchQuery: '',
   });
 
+  useEffect(() => {
+    setRules((prev) => ({ ...prev, universe: 'ALL', sector: 'ALL', minRelVol: marketRegion === 'EGX' ? 1.5 : 0 }));
+  }, [marketRegion]);
+
+  const liveStocks = useMemo(() => {
+    const eq = liveTicks?.equities ?? {};
+    return stocks.map((s) => {
+      const tk = eq[s.symbol];
+      return tk ? { ...s, close: tk.close, changePercent: tk.changePercent, volume: tk.volume } : s;
+    });
+  }, [stocks, liveTicks]);
+
   const sectors = useMemo(
-    () => ['ALL', ...Array.from(new Set(stocks.map((s) => s.sector))).sort()],
-    [stocks],
+    () => ['ALL', ...Array.from(new Set(liveStocks.map((s) => s.sector))).sort()],
+    [liveStocks],
   );
 
-  const matches = useMemo(() => filterStocksByScanner(stocks, rules), [stocks, rules]);
+  const matches = useMemo(() => filterStocksByScanner(liveStocks, rules), [liveStocks, rules]);
 
   const handleSavePreset = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -72,10 +90,14 @@ export const MarketScannerPage: React.FC = () => {
               }
               className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
             >
-              <option value="ALL">All EGX</option>
-              <option value="EGX30">EGX30</option>
-              <option value="EGX70">EGX70</option>
-              <option value="SHARIAH">EGX33 Shariah</option>
+              <option value="ALL">All {marketRegion}</option>
+              {marketRegion === 'EGX' && (
+                <>
+                  <option value="EGX30">EGX30</option>
+                  <option value="EGX70">EGX70</option>
+                  <option value="SHARIAH">EGX33 Shariah</option>
+                </>
+              )}
             </select>
           </label>
 
@@ -201,7 +223,9 @@ export const MarketScannerPage: React.FC = () => {
                 <th className="text-start px-3 py-2 font-medium">Symbol</th>
                 <th className="text-start px-3 py-2 font-medium">Company</th>
                 <th className="text-start px-3 py-2 font-medium">Sector</th>
-                <th className="text-end px-3 py-2 font-medium">Close ({currency})</th>
+                <th className="text-end px-3 py-2 font-medium">
+                  Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})
+                </th>
                 <th className="text-end px-3 py-2 font-medium">1D %</th>
                 <th className="text-end px-3 py-2 font-medium">5D %</th>
                 <th className="text-end px-3 py-2 font-medium">P/E</th>
@@ -229,7 +253,7 @@ export const MarketScannerPage: React.FC = () => {
                   <td className="px-3 py-2 truncate max-w-[180px]">{s.name}</td>
                   <td className="px-3 py-2 text-slate-500 truncate max-w-[150px]">{s.sector}</td>
                   <td className="px-3 py-2 text-end font-mono tabular-nums">
-                    {formatPrice(s.close, currency, usdEgp)}
+                    {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                   </td>
                   <td
                     className={`px-3 py-2 text-end font-mono tabular-nums ${
@@ -255,7 +279,7 @@ export const MarketScannerPage: React.FC = () => {
                     {s.relVolume?.toFixed(2) ?? '—'}x
                   </td>
                   <td className="px-3 py-2 text-end font-mono tabular-nums">
-                    {formatCompactNumber(s.dollarVolume, currency, usdEgp)}
+                    {formatRegionalCompact(s.dollarVolume, s.currency, currency, usdEgp)}
                   </td>
                 </tr>
               ))}

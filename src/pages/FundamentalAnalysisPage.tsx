@@ -1,23 +1,44 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
-import { formatCompactNumber, formatPrice } from '../utils/formatters.ts';
+import {
+  formatCompactNumber,
+  formatPrice,
+  formatRegionalCompact,
+  formatRegionalPrice,
+} from '../utils/formatters.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 
 type FundamentalTab = 'VALUATION' | 'DIVIDENDS';
 type CoverageFilter = 'ALL' | 'COMPLETE' | 'HIGH_YIELD';
 
 export const FundamentalAnalysisPage: React.FC = () => {
   const navigate = useNavigate();
-  const { stocks, dividends, comiDividends, overview, currency, loading, setSelectedSymbol } =
-    useAppStore();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const {
+    stocks,
+    dividends,
+    comiDividends,
+    overview,
+    liveTicks,
+    marketRegion,
+    currency,
+    loading,
+    setSelectedSymbol,
+  } = useAppStore();
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [activeTab, setActiveTab] = useState<FundamentalTab>('VALUATION');
   const [coverageFilter, setCoverageFilter] = useState<CoverageFilter>('ALL');
   const [clipYieldOutliers, setClipYieldOutliers] = useState(true);
+
+  useEffect(() => {
+    setSectorFilter('ALL');
+    setActiveTab('VALUATION');
+  }, [marketRegion]);
 
   const sectorStocks = useMemo(
     () => stocks.filter((s) => sectorFilter === 'ALL' || s.sector === sectorFilter),
@@ -105,6 +126,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
       companyName: s.name,
       sector: s.sector,
       eps: s.eps,
+      cur: s.currency,
       dataSource: s.dataSource,
       value: [s.peRatio as number, s.dividendYield ?? 0, s.eps ?? 0],
       itemStyle: { color: s.isEgx30 ? '#0EA5E9' : '#10B981' },
@@ -118,6 +140,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
             companyName?: string;
             sector?: string;
             eps?: number | null;
+            cur?: string;
             dataSource?: string;
           };
           value?: number[];
@@ -126,11 +149,11 @@ export const FundamentalAnalysisPage: React.FC = () => {
             p.data?.eps !== null && p.data?.eps !== undefined ? p.data.eps.toFixed(2) : '—';
           return [
             `<strong>${p.name ?? ''}</strong> · ${p.data?.companyName ?? ''}`,
-            `Sector: ${p.data?.sector ?? 'EGX'}`,
+            `Sector: ${p.data?.sector ?? marketRegion}`,
             `P/E Ratio: <strong>${(p.value?.[0] ?? 0).toFixed(2)}x</strong>`,
             `Dividend Yield: <strong>${(p.value?.[1] ?? 0).toFixed(2)}%</strong>`,
-            `EPS: ${epsText} EGP`,
-            `<span style="font-size:10px;opacity:0.75">${p.data?.dataSource ?? 'EGX'}</span>`,
+            `EPS: ${epsText} ${p.data?.cur ?? regionProfile.currencyCode}`,
+            `<span style="font-size:10px;opacity:0.75">${p.data?.dataSource ?? marketRegion}</span>`,
           ].join('<br/>');
         },
       },
@@ -199,23 +222,27 @@ export const FundamentalAnalysisPage: React.FC = () => {
           </div>
         </div>
         <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">EGX30 P/E Coverage</div>
+          <div className="text-[11px] uppercase text-slate-400">
+            {marketRegion === 'EGX' ? 'EGX30 P/E Coverage' : `${regionProfile.mainIndexName} Leaders P/E`}
+          </div>
           <div className="text-xl font-mono font-bold mt-1 text-emerald-500">
             {loading
               ? '…'
-              : `${coverageStats.egx30PeCount} / ${coverageStats.egx30Count || 30}`}
+              : `${coverageStats.egx30PeCount} / ${coverageStats.egx30Count || coverageStats.total}`}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            TradingView + Yahoo .CA + EGX0
+            {regionProfile.exchangeName} Live
           </div>
         </div>
         <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">Median EGX P/E</div>
+          <div className="text-[11px] uppercase text-slate-400">
+            Median {marketRegion} P/E
+          </div>
           <div className="text-xl font-mono font-bold mt-1">
             {coverageStats.medianPe !== null ? `${coverageStats.medianPe.toFixed(2)}x` : '—'}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            {sectorFilter === 'ALL' ? 'All active EGX sectors' : sectorFilter}
+            {sectorFilter === 'ALL' ? `All active ${marketRegion} sectors` : sectorFilter}
           </div>
         </div>
         <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
@@ -231,8 +258,8 @@ export const FundamentalAnalysisPage: React.FC = () => {
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <ChartFrame
-          title="Valuation Matrix: P/E Ratio vs Dividend Yield %"
-          subtitle={`${scatterEquities.length} equities plotted (Blue = EGX30 · Green = Broad EGX, P/E ≤ 80x)`}
+          title={`${regionProfile.flag} Valuation Matrix: P/E Ratio vs Dividend Yield %`}
+          subtitle={`${scatterEquities.length} equities plotted (P/E ≤ 80x)`}
           actions={
             outlierCount > 0 ? (
               <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 cursor-pointer select-none">
@@ -246,7 +273,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
             ) : undefined
           }
           footer={{
-            dataSource: 'TradingView Egypt · Yahoo Finance (.CA) · EGX Dividend Calendar · EGX0.com',
+            dataSource: `${marketRegion} TradingView & Yahoo Fundamentals`,
             lastUpdated: overview?.asOfDate ?? '2026-12-03',
             timeframe: 'TTM / FY',
             currency: 'MULTIPLES',
@@ -260,7 +287,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
         >
           {loading && stocks.length === 0 ? (
             <div className="h-[320px] flex items-center justify-center text-xs text-slate-400">
-              Synchronizing live P/E &amp; dividend yields from TradingView &amp; Yahoo Finance (.CA)…
+              Synchronizing live P/E &amp; dividend yields for {regionProfile.countryName}…
             </div>
           ) : scatterEquities.length > 0 ? (
             <EChartBox option={valuationScatterOpt} height={320} />
@@ -271,20 +298,67 @@ export const FundamentalAnalysisPage: React.FC = () => {
           )}
         </ChartFrame>
 
-        <ChartFrame
-          title="COMI.EGX Multi-Year Dividend History"
-          subtitle="Annual cash distributions per share (2022–2026)"
-          footer={{
-            dataSource: 'COMI.EGX_dividends Archive',
-            lastUpdated: '2026-04-07',
-            timeframe: 'Annual',
-            currency: 'EGP',
-            units: 'EGP / Share',
-            dataStatus: 'VERIFIED',
-          }}
-        >
-          <EChartBox option={comiDivOpt} height={320} />
-        </ChartFrame>
+        {marketRegion === 'EGX' ? (
+          <ChartFrame
+            title="COMI.EGX Multi-Year Dividend History"
+            subtitle="Annual cash distributions per share (2022–2026)"
+            footer={{
+              dataSource: 'COMI.EGX_dividends Archive',
+              lastUpdated: '2026-04-07',
+              timeframe: 'Annual',
+              currency: 'EGP',
+              units: 'EGP / Share',
+              dataStatus: 'VERIFIED',
+            }}
+          >
+            <EChartBox option={comiDivOpt} height={320} />
+          </ChartFrame>
+        ) : (
+          <ChartFrame
+            title={`${regionProfile.countryName} Top Market Cap & Dividend Leaders`}
+            subtitle={`Largest equities on ${regionProfile.exchangeName} sorted by capitalization`}
+            footer={{
+              dataSource: `${marketRegion} TradingView Live Screener`,
+              lastUpdated: overview?.asOfDate ?? '2026-12-03',
+              timeframe: 'TTM',
+              currency: regionProfile.currencyCode,
+              units: 'Market Cap',
+              dataStatus: 'VERIFIED',
+            }}
+          >
+            <EChartBox
+              option={{
+                tooltip: { trigger: 'axis' as const },
+                grid: { left: 95, right: 20, top: 20, bottom: 28 },
+                xAxis: {
+                  type: 'value' as const,
+                  axisLabel: { fontSize: 10, formatter: (v: number) => formatCompactNumber(v) },
+                },
+                yAxis: {
+                  type: 'category' as const,
+                  inverse: true,
+                  data: [...stocks]
+                    .sort((a, b) => b.marketCap - a.marketCap)
+                    .slice(0, 10)
+                    .map((s) => s.code),
+                },
+                series: [
+                  {
+                    type: 'bar' as const,
+                    data: [...stocks]
+                      .sort((a, b) => b.marketCap - a.marketCap)
+                      .slice(0, 10)
+                      .map((s) => ({
+                        value: s.marketCap,
+                        itemStyle: { color: s.changePercent >= 0 ? '#10B981' : '#EF4444' },
+                      })),
+                  },
+                ],
+              }}
+              height={320}
+            />
+          </ChartFrame>
+        )}
       </div>
 
       {/* Valuation Multiples & Corporate Dividend Calendar */}
@@ -292,8 +366,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold me-2">
-              EGX Valuation &amp; Dividend Coverage ({valuedStocks.length} Valued ·{' '}
-              {filteredDividends.length} Events)
+              {regionProfile.countryName} Valuation &amp; Fundamentals ({valuedStocks.length} Valued)
             </h3>
             <button
               type="button"
@@ -366,9 +439,11 @@ export const FundamentalAnalysisPage: React.FC = () => {
                   <th className="text-start px-3 py-2 font-medium">Symbol</th>
                   <th className="text-start px-3 py-2 font-medium">Company</th>
                   <th className="text-start px-3 py-2 font-medium">Sector</th>
-                  <th className="text-end px-3 py-2 font-medium">Close ({currency})</th>
+                  <th className="text-end px-3 py-2 font-medium">
+                    Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})
+                  </th>
                   <th className="text-end px-3 py-2 font-medium">P/E Ratio</th>
-                  <th className="text-end px-3 py-2 font-medium">EPS (EGP)</th>
+                  <th className="text-end px-3 py-2 font-medium">EPS</th>
                   <th className="text-end px-3 py-2 font-medium">Dividend Yield %</th>
                   <th className="text-end px-3 py-2 font-medium">Market Cap</th>
                 </tr>
@@ -392,19 +467,21 @@ export const FundamentalAnalysisPage: React.FC = () => {
                     <td className="px-3 py-2 truncate max-w-[200px]">{s.name}</td>
                     <td className="px-3 py-2 text-slate-500 truncate max-w-[160px]">{s.sector}</td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
-                      {formatPrice(s.close, currency, usdEgp)}
+                      {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums font-medium">
                       {s.peRatio !== null ? `${s.peRatio.toFixed(2)}x` : '—'}
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
-                      {s.eps !== null ? s.eps.toFixed(2) : '—'}
+                      {s.eps !== null ? `${s.eps.toFixed(2)} ${s.currency}` : '—'}
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums text-emerald-500 font-medium">
                       {s.dividendYield !== null ? `${s.dividendYield.toFixed(2)}%` : '—'}
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums text-slate-500">
-                      {s.marketCap > 0 ? formatCompactNumber(s.marketCap, currency, usdEgp) : '—'}
+                      {s.marketCap > 0
+                        ? formatRegionalCompact(s.marketCap, s.currency, currency, usdEgp)
+                        : '—'}
                     </td>
                   </tr>
                 ))}

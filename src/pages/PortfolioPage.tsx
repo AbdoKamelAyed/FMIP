@@ -9,25 +9,32 @@ import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
 export const PortfolioPage: React.FC = () => {
-  const { stocks, overview, currency } = useAppStore();
+  const { stocks, overview, marketRegion, selectedSymbol, currency } = useAppStore();
   const { portfolios, transactions, addTransaction, deleteTransaction, savePortfolio, user } =
     useFirebase();
   const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
+  const benchSym = regionProfile.mainIndexSymbol;
 
   const [activePfId, setActivePfId] = useState(portfolios[0]?.id ?? 'egx-research-model');
   const [egxBars, setEgxBars] = useState<NormalizedBar[]>([]);
   const [barsBySymbol, setBarsBySymbol] = useState<Record<string, NormalizedBar[]>>({});
 
   const [newPfName, setNewPfName] = useState('');
-  const [txSym, setTxSym] = useState('COMI.EGX');
+  const [txSym, setTxSym] = useState(selectedSymbol || 'COMI.EGX');
   const [txSide, setTxSide] = useState<'BUY' | 'SELL' | 'DIVIDEND'>('BUY');
   const [txQty, setTxQty] = useState('100');
   const [txPrice, setTxPrice] = useState('100');
-  const [txDate, setTxDate] = useState('2026-12-02');
+  const [txDate, setTxDate] = useState('2026-12-03');
   const [txNotes, setTxNotes] = useState('');
+
+  useEffect(() => {
+    if (selectedSymbol) setTxSym(selectedSymbol);
+  }, [selectedSymbol, marketRegion]);
 
   const activePf = portfolios.find((p) => p.id === activePfId) ?? portfolios[0];
   const pfTxs = useMemo(
@@ -43,7 +50,7 @@ export const PortfolioPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/market/bars?symbol=EGX30.INDX&timeframe=1d&limit=260')
+    fetch(`/api/market/bars?symbol=${encodeURIComponent(benchSym)}&timeframe=1d&limit=260`)
       .then((r) => r.json())
       .then((e) => {
         if (active) setEgxBars(e.bars ?? []);
@@ -52,7 +59,7 @@ export const PortfolioPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [benchSym]);
 
   useEffect(() => {
     const syms = heldSymbolsKey ? heldSymbolsKey.split(',').filter(Boolean) : [];
@@ -265,7 +272,7 @@ export const PortfolioPage: React.FC = () => {
                     <td className="px-3 py-2 font-mono font-semibold text-sky-600 dark:text-sky-400">
                       <div className="flex items-center gap-2">
                         <CompanyLogo
-                          code={h.symbol.replace(/\.EGX$/, '')}
+                          code={h.symbol.replace(/\.(EGX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
                           symbol={h.symbol}
                           logoid={stockMap.get(h.symbol)?.logoid}
                           size="xs"

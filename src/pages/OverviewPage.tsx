@@ -1,15 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Clock, FileCheck2, Globe2 } from 'lucide-react';
+import { BookOpen, Clock, ExternalLink, FileCheck2, Globe2, Newspaper } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { LightweightPriceChart } from '../components/charts/LightweightPriceChart.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import {
+  formatCompactNumber,
+  formatRegionalCompact,
+  formatRegionalPrice,
+  formatSignedPct,
+} from '../utils/formatters.ts';
 import { IntelligenceSpinner, IntelligenceSkeleton } from '../components/common/IntelligenceLoader.tsx';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
+import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
 import type {
   DailySessionReportPayload,
   LiveSessionPayload,
@@ -23,6 +30,11 @@ export const OverviewPage: React.FC = () => {
   const {
     overview,
     stocks,
+    regionSnapshot,
+    liveTicks,
+    news,
+    newsSources,
+    newsLoading,
     loading,
     currency,
     language,
@@ -32,11 +44,24 @@ export const OverviewPage: React.FC = () => {
     setSelectedSymbol,
     setChartSymbol,
   } = useAppStore();
+  const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const [egx30Bars, setEgx30Bars] = useState<NormalizedBar[]>([]);
-  const [indexSymbol, setIndexSymbol] = useState<string>('EGX30.INDX');
-  const [barSource, setBarSource] = useState<string>('Local Archive');
+  const [indexSymbol, setIndexSymbol] = useState<string>(regionProfile.mainIndexSymbol);
+  const [barSource, setBarSource] = useState<string>('Live Market Feed');
   const [liveSession, setLiveSession] = useState<LiveSessionPayload | null>(null);
   const [sessionReport, setSessionReport] = useState<DailySessionReportPayload | null>(null);
+  const [nowDate, setNowDate] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowDate(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Automatically switch hero chart symbol when user changes marketRegion
+  useEffect(() => {
+    const target = INTERNATIONAL_MARKETS[marketRegion]?.mainIndexSymbol ?? 'EGX30.INDX';
+    setIndexSymbol(target);
+  }, [marketRegion]);
 
   useEffect(() => {
     fetch('/api/market/live-session?limit=5')
@@ -54,12 +79,17 @@ export const OverviewPage: React.FC = () => {
     fetch(`/api/market/bars?symbol=${encodeURIComponent(indexSymbol)}&timeframe=1d&limit=365`)
       .then((r) => r.json())
       .then((json) => {
-        if (active && Array.isArray(json.bars)) {
+        if (!active) return;
+        if (Array.isArray(json.bars)) {
           setEgx30Bars(json.bars);
           if (json.source) setBarSource(json.source);
+        } else {
+          setEgx30Bars([]);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setEgx30Bars([]);
+      });
     return () => {
       active = false;
     };
@@ -115,7 +145,7 @@ export const OverviewPage: React.FC = () => {
   if (loading || !overview) {
     return (
       <div className="space-y-6">
-        <IntelligenceSpinner label="Bootstrapping EGX Institutional Market Feed & Live Telemetry..." />
+        <IntelligenceSpinner label="Bootstrapping Institutional Market Feed & Live Telemetry..." />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           <IntelligenceSkeleton rows={4} />
           <IntelligenceSkeleton rows={4} />
@@ -125,14 +155,30 @@ export const OverviewPage: React.FC = () => {
     );
   }
 
-  const egxChangePct =
-    overview.egx30Latest && overview.egx30Prev && overview.egx30Prev.close > 0
-      ? ((overview.egx30Latest.close - overview.egx30Prev.close) /
-          overview.egx30Prev.close) *
-        100
-      : 0;
+  const activeSched = computeMarketSchedule(marketRegion, nowDate);
+  const liveIdx = activeSched.isOpen ? liveTicks?.indices[marketRegion] : undefined;
 
-  const usdEgp = overview.usdEgpRate;
+  const egxChangePct =
+    liveIdx && marketRegion === 'EGX'
+      ? liveIdx.changePct
+      : overview.egx30Latest && overview.egx30Prev && overview.egx30Prev.close > 0
+        ? ((overview.egx30Latest.close - overview.egx30Prev.close) /
+            overview.egx30Prev.close) *
+          100
+        : regionProfile.mainIndexChangePct;
+
+  const activeIndexClose =
+    liveIdx?.price ??
+    (marketRegion === 'EGX'
+      ? overview.egx30Latest?.close ?? regionProfile.mainIndexClose
+      : regionSnapshot?.mainIndexClose ?? regionProfile.mainIndexClose);
+  const activeIndexChangePct =
+    liveIdx?.changePct ??
+    (marketRegion === 'EGX'
+      ? egxChangePct
+      : regionSnapshot?.mainIndexChangePct ?? regionProfile.mainIndexChangePct);
+
+  const usdEgp = liveTicks?.fx.usdEgp ?? overview.usdEgpRate;
   const cbeDep =
     overview.macroHighlights.find((m) => m.name.includes('Deposit'))?.value ?? 20;
 
@@ -141,65 +187,63 @@ export const OverviewPage: React.FC = () => {
     navigate('/stocks');
   };
 
-  const sched = liveSession?.schedule;
-  const conclusion = sessionReport?.conclusion;
+  const conclusion = marketRegion === 'EGX' ? sessionReport?.conclusion : null;
 
   return (
     <div className="space-y-6">
-      {/* Upcoming EGX Session & TradingView Sync Strip */}
-      {sched && (
-        <div className="px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-sky-600 dark:text-sky-400">
-              <Clock className="w-3.5 h-3.5" />
-              EGX Session ({sched.cairoDayName} {sched.cairoDisplayTime})
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-mono text-slate-600 dark:text-slate-300">
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  sched.phase === 'CONTINUOUS_TRADING'
-                    ? 'bg-emerald-500'
-                    : sched.phase === 'CLOSED'
-                      ? 'bg-slate-400'
-                      : 'bg-amber-500'
-                }`}
-              />
-              Phase: {sched.phase.replace(/_/g, ' ')}
-            </span>
-            <span className="font-mono text-emerald-600 dark:text-emerald-400">
-              Next Open: {sched.nextSessionDayName} {sched.nextSessionDate} · {sched.marketOpenTimeCairo}
-            </span>
-          </div>
-          <div className="flex items-center gap-3 font-mono">
-            {liveSession?.egx30Quote && (
-              <span className="text-slate-600 dark:text-slate-300">
-                TradingView EGX30:{' '}
-                <strong className="text-slate-900 dark:text-white">
-                  {liveSession.egx30Quote.close.toLocaleString('en-US', {
-                    maximumFractionDigits: 2,
-                  })}
-                </strong>{' '}
-                <span
-                  className={
-                    liveSession.egx30Quote.changePercent >= 0
-                      ? 'text-emerald-500'
-                      : 'text-rose-500'
-                  }
-                >
-                  ({formatSignedPct(liveSession.egx30Quote.changePercent)})
-                </span>
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate('/markets')}
-              className="text-sky-600 dark:text-sky-400 hover:underline font-sans font-medium"
-            >
-              Session Watchboard &amp; Reports →
-            </button>
-          </div>
+      {/* Universal Live Market Status, Exchange Clock & 1s Countdown Strip */}
+      <div className="px-4 py-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-sky-600 dark:text-sky-400">
+            <Clock className="w-3.5 h-3.5" />
+            {regionProfile.flag} {marketRegion} Session ({activeSched.localDayName} {activeSched.localTimeStr} {activeSched.timezoneShort})
+          </span>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+              activeSched.isOpen
+                ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                : activeSched.phase === 'PRE_OPEN' || activeSched.phase === 'LUNCH_BREAK'
+                  ? 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                  : 'bg-rose-500/15 text-rose-500 border border-rose-500/30'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                activeSched.isOpen
+                  ? 'bg-emerald-500 animate-pulse'
+                  : activeSched.phase === 'PRE_OPEN' || activeSched.phase === 'LUNCH_BREAK'
+                    ? 'bg-amber-500'
+                    : 'bg-rose-500'
+              }`}
+            />
+            {language === 'ar' ? activeSched.statusLabelAr : activeSched.statusLabelEn}
+          </span>
+          <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+            {language === 'ar' ? activeSched.nextEventLabelAr : activeSched.nextEventLabelEn}
+          </span>
         </div>
-      )}
+        <div className="flex items-center gap-3 font-mono tabular-nums">
+          <span className="text-slate-600 dark:text-slate-300">
+            {regionProfile.mainIndexName}:{' '}
+            <strong className="text-slate-900 dark:text-white">
+              {activeIndexClose.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </strong>{' '}
+            <span className={activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
+              ({formatSignedPct(activeIndexChangePct)})
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => navigate('/markets')}
+            className="text-sky-600 dark:text-sky-400 hover:underline font-sans font-medium"
+          >
+            Market Calendar &amp; Watchboard →
+          </button>
+        </div>
+      </div>
 
       {/* Global Market Region Switcher Ribbon */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] shadow-sm">
@@ -217,11 +261,14 @@ export const OverviewPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5">
           {([
             { id: 'EGX', flag: '🇪🇬', label: 'Egypt EGX', labelAr: 'مصر EGX' },
-            { id: 'US', flag: '🇺🇸', label: 'USA Wall St', labelAr: 'أمريكا US' },
+            { id: 'US', flag: '🇺🇸', label: 'Wall St (NYSE/NASDAQ)', labelAr: 'وول ستريت (نيويورك وناسداك)' },
             { id: 'SA', flag: '🇸🇦', label: 'Saudi Tadawul', labelAr: 'السعودية تداول' },
             { id: 'UAE', flag: '🇦🇪', label: 'UAE DFM/ADX', labelAr: 'الإمارات دبي' },
-            { id: 'CN', flag: '🇨🇳', label: 'China CSI 300', labelAr: 'الصين شنغهاي' },
-            { id: 'IN', flag: '🇮🇳', label: 'India Nifty 50', labelAr: 'الهند مومباي' },
+            { id: 'CN', flag: '🇨🇳', label: 'China SSE/SZSE', labelAr: 'الصين شنغهاي' },
+            { id: 'HK', flag: '🇭🇰', label: 'Hong Kong HKEX', labelAr: 'هونغ كونغ HKEX' },
+            { id: 'JP', flag: '🇯🇵', label: 'Tokyo TSE', labelAr: 'طوكيو اليابان' },
+            { id: 'IN', flag: '🇮🇳', label: 'India NSE/BSE', labelAr: 'الهند مومباي' },
+            { id: 'UK', flag: '🇬🇧', label: 'London LSE', labelAr: 'لندن LSE' },
           ] as const).map((reg) => {
             const isActive = marketRegion === reg.id;
             return (
@@ -257,7 +304,12 @@ export const OverviewPage: React.FC = () => {
           >
             <div className="flex items-center justify-between text-[11px] text-slate-500">
               <span className="font-semibold uppercase tracking-wider">EGX 30 Index</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <span
+                title={activeSched.isOpen ? 'Live session quotes' : 'Frozen at official close'}
+                className={`w-2 h-2 rounded-full ${
+                  activeSched.isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-400'
+                }`}
+              />
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight">
               {(overview.egx30Latest?.close ?? 31450).toLocaleString('en-US', { maximumFractionDigits: 2 })}
@@ -347,37 +399,51 @@ export const OverviewPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* International Market 6 Numbers Grid */
+        /* International Market 6 Numbers Grid (Live 1-Second Updates) */
         (() => {
           const m = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.US;
-          const leader = m.stocks[0];
+          const leader = stocks[0] ?? m.stocks[0];
           const policyRates: Record<MarketRegion, { label: string; rate: string }> = {
             EGX: { label: 'CBE Policy', rate: '27.25%' },
             US: { label: 'Fed Funds', rate: '4.50%' },
             SA: { label: 'SAMA Repo', rate: '5.00%' },
             UAE: { label: 'CBUAE Base', rate: '4.90%' },
             CN: { label: 'PBOC 1Y LPR', rate: '3.10%' },
+            HK: { label: 'HKMA Base', rate: '4.75%' },
+            JP: { label: 'BoJ Policy', rate: '0.50%' },
             IN: { label: 'RBI Repo', rate: '6.50%' },
+            UK: { label: 'BoE Bank', rate: '4.50%' },
           };
           const pol = policyRates[marketRegion];
+          const adv = regionSnapshot?.advancers ?? m.advancers;
+          const dec = regionSnapshot?.decliners ?? m.decliners;
+          const rateToUsd = regionSnapshot?.rateToUsd ?? m.rateToUsd;
 
           return (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
               {/* 1. Main Benchmark Index */}
-              <div className="p-3.5 rounded-lg border border-sky-500/40 bg-sky-50/50 dark:bg-sky-500/10 shadow-sm">
-                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider truncate">{m.mainIndexName}</span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              <div
+                onClick={() => setIndexSymbol(m.mainIndexSymbol)}
+                className="p-3.5 rounded-lg border border-sky-500/40 bg-sky-50/50 dark:bg-sky-500/10 shadow-sm cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="font-semibold uppercase tracking-wider truncate min-w-0 flex-1">{m.mainIndexName}</span>
+                  <span
+                    title={activeSched.isOpen ? 'Live session quotes' : 'Frozen at official close'}
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      activeSched.isOpen ? 'bg-emerald-500 animate-pulse' : 'bg-rose-400'
+                    }`}
+                  />
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight">
-                  {m.mainIndexClose.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums">
+                  {activeIndexClose.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
-                <div className={`text-[11px] font-mono font-semibold mt-0.5 ${m.mainIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  {formatSignedPct(m.mainIndexChangePct)} (1D)
+                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                  {formatSignedPct(activeIndexChangePct)} ({activeSched.isOpen ? '1D Live' : 'Close'})
                 </div>
               </div>
 
-              {/* 2. Market Leader */}
+              {/* 2. Market Leader (Live 1s Update) */}
               <div
                 onClick={() => leader && openStock(leader)}
                 className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-all"
@@ -386,12 +452,12 @@ export const OverviewPage: React.FC = () => {
                   <span className="font-semibold uppercase tracking-wider">Heavyweight</span>
                   <span className="text-[10px] font-mono text-sky-500">{leader?.code}</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
                   {(leader?.close ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                  <span className="text-xs font-sans text-slate-400">{m.currencyCode}</span>
+                  <span className="text-xs font-sans text-slate-400">{leader?.currency ?? m.currencyCode}</span>
                 </div>
-                <div className={`text-[11px] font-mono font-semibold mt-0.5 ${(leader?.changePercent ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  {formatSignedPct(leader?.changePercent ?? 0)} (1D)
+                <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${(leader?.changePercent ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                  {formatSignedPct(leader?.changePercent ?? 0)} ({activeSched.isOpen ? '1D Live' : 'Frozen'})
                 </div>
               </div>
 
@@ -399,13 +465,15 @@ export const OverviewPage: React.FC = () => {
               <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
                   <span className="font-semibold uppercase tracking-wider">Turnover</span>
-                  <span className="text-[10px] font-mono text-sky-500">Trading</span>
+                  <span className={`text-[10px] font-mono ${activeSched.isOpen ? 'text-emerald-500' : 'text-rose-400'}`}>
+                    {activeSched.isOpen ? 'Live Feed' : 'Official Close'}
+                  </span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate">
-                  {m.turnoverLocalFormatted}
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
+                  {regionSnapshot?.turnoverLocalFormatted ?? m.turnoverLocalFormatted}
                 </div>
                 <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5">
-                  High Market Depth
+                  {stocks.length.toLocaleString()} Equities Loaded
                 </div>
               </div>
 
@@ -415,13 +483,13 @@ export const OverviewPage: React.FC = () => {
                   <span className="font-semibold uppercase tracking-wider">FX Cross</span>
                   <span className="text-[10px] font-mono text-amber-500">{m.currencyCode}</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight">
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums">
                   {marketRegion === 'US'
-                    ? `${usdEgp.toFixed(2)} EGP`
-                    : `1$ = ${m.rateToUsd} ${m.currencyCode}`}
+                    ? `${usdEgp.toFixed(3)} EGP`
+                    : `1$ = ${rateToUsd} ${m.currencyCode}`}
                 </div>
-                <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                  {marketRegion === 'US' ? '1 USD Spot Rate' : `≈ ${(usdEgp / m.rateToUsd).toFixed(2)} EGP/${m.currencyCode}`}
+                <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                  {marketRegion === 'US' ? 'Live USD/EGP Spot' : `≈ ${(usdEgp / Math.max(rateToUsd, 0.01)).toFixed(2)} EGP/${m.currencyCode}`}
                 </div>
               </div>
 
@@ -445,11 +513,11 @@ export const OverviewPage: React.FC = () => {
                   <span className="font-semibold uppercase tracking-wider">Breadth</span>
                   <span className="text-[10px] font-mono text-emerald-500">Adv / Dec</span>
                 </div>
-                <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500">
-                  {m.advancers} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{m.decliners}</span>
+                <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 tabular-nums">
+                  {adv} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{dec}</span>
                 </div>
                 <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                  {Math.round((m.advancers / (m.advancers + m.decliners)) * 100)}% Positive Ratio
+                  {adv + dec > 0 ? Math.round((adv / (adv + dec)) * 100) : 50}% Positive Ratio
                 </div>
               </div>
             </div>
@@ -667,20 +735,21 @@ export const OverviewPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            EGX30 Index ({overview.egx30Latest?.date ?? overview.asOfDate})
+            {regionProfile.mainIndexName} ({overview.asOfDate})
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
-              {overview.egx30Latest?.close.toLocaleString('en-US', {
+              {activeIndexClose.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
-              }) ?? '—'}
+              })}
             </span>
             <span
               className={`text-sm font-mono font-medium tabular-nums ${
-                egxChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'
               }`}
             >
-              {formatSignedPct(egxChangePct)}
+              {formatSignedPct(activeIndexChangePct)}
             </span>
           </div>
         </div>
@@ -691,7 +760,9 @@ export const OverviewPage: React.FC = () => {
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
-              {formatCompactNumber(overview.totalTurnoverEGP, currency, usdEgp)} {currency}
+              {marketRegion === 'EGX'
+                ? `${formatCompactNumber(overview.totalTurnoverEGP, currency, usdEgp)} ${currency}`
+                : regionSnapshot?.turnoverLocalFormatted ?? regionProfile.turnoverLocalFormatted}
             </span>
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
               <span className="text-emerald-500">{overview.advancers}↑</span> /{' '}
@@ -702,36 +773,109 @@ export const OverviewPage: React.FC = () => {
 
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            USD / EGP Spot (CBE Archive)
+            {marketRegion === 'EGX'
+              ? 'USD / EGP Spot (Live FX)'
+              : `Exchange Status & Hours (${activeSched.tradingDaysLabel})`}
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
-              {usdEgp.toFixed(2)} EGP
+              {marketRegion === 'EGX' ? `${usdEgp.toFixed(2)} EGP` : activeSched.statusLabelEn}
             </span>
             <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              CBE Deposit {cbeDep}%
+              {marketRegion === 'EGX'
+                ? `CBE Deposit ${cbeDep}%`
+                : activeSched.tradingHoursLabel}
             </span>
           </div>
         </div>
 
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Detected Anomalies ({overview.asOfDate})
+            Exchanges &amp; Equities ({(COUNTRY_EXCHANGES[marketRegion] ?? []).map((e) => e.id).join(' · ')})
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
-              {overview.events.length}
+              {stocks.length.toLocaleString()}{' '}
+              <span className="text-xs text-slate-400 font-normal">
+                ({regionSnapshot?.totalListedCount && regionSnapshot.totalListedCount > stocks.length
+                  ? `${regionSnapshot.totalListedCount.toLocaleString()}+ listed`
+                  : `${overview.events.length} signals`})
+              </span>
             </span>
             <button
               type="button"
-              onClick={() => navigate('/scanner')}
+              onClick={() => navigate('/stocks')}
               className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline"
             >
-              Open Scanner
+              All Stocks →
             </button>
           </div>
         </div>
       </div>
+
+      {/* Market Nature & Working Rules Quick Brief */}
+      {(() => {
+        const nature = MARKET_NATURE_PROFILES[marketRegion];
+        if (!nature) return null;
+        return (
+          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <BookOpen className="w-4 h-4 text-sky-500 shrink-0" />
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  {language === 'ar'
+                    ? `طبيعة عمل ${regionProfile.countryNameAr} وقواعد التداول`
+                    : `${regionProfile.flag} How ${regionProfile.countryName} Works — Microstructure & Market Nature`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/markets')}
+                className="text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:underline"
+              >
+                {language === 'ar' ? 'دليل البورصات والمقارنة العالمية ←' : 'Full Market Mechanics & 9-Market Matrix →'}
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {language === 'ar' ? nature.overviewAr : nature.overviewEn}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+              <div className="p-2 rounded border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A]">
+                <span className="text-[10px] uppercase text-slate-400 block">
+                  {language === 'ar' ? 'دورة التسوية' : 'Settlement Cycle'}
+                </span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                  {nature.settlementCycle}
+                </span>
+              </div>
+              <div className="p-2 rounded border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A]">
+                <span className="text-[10px] uppercase text-slate-400 block">
+                  {language === 'ar' ? 'الحدود السعرية اليومية' : 'Daily Price Band'}
+                </span>
+                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                  {language === 'ar' ? nature.priceLimitRuleAr : nature.priceLimitRuleEn}
+                </span>
+              </div>
+              <div className="p-2 rounded border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A]">
+                <span className="text-[10px] uppercase text-slate-400 block">
+                  {language === 'ar' ? 'وحدة التداول والعملة' : 'Lot Unit & Tick Scale'}
+                </span>
+                <span className="text-slate-700 dark:text-slate-300 line-clamp-2">
+                  {language === 'ar' ? nature.lotAndTickAr : nature.lotAndTickEn}
+                </span>
+              </div>
+              <div className="p-2 rounded border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A]">
+                <span className="text-[10px] uppercase text-slate-400 block">
+                  {language === 'ar' ? 'منهجية المؤشر والعملة' : 'FX & Benchmark Rules'}
+                </span>
+                <span className="text-slate-700 dark:text-slate-300 line-clamp-2">
+                  {language === 'ar' ? nature.benchmarkMethodologyAr : nature.benchmarkMethodologyEn}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Primary Price Chart & Sector Rotation */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
@@ -740,16 +884,16 @@ export const OverviewPage: React.FC = () => {
           title={
             <span className="inline-flex items-center gap-2">
               <CompanyLogo
-                code={indexSymbol.replace(/\.(EGX|INDX|FOREX)$/, '')}
+                code={indexSymbol.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO|ND|T|NAG|FSE|SAP|L)$/, '')}
                 symbol={indexSymbol}
-                name={activeHeroStock?.name}
+                name={activeHeroStock?.name ?? regionProfile.mainIndexName}
                 logoid={activeHeroStock?.logoid}
                 size="xs"
               />
               <span>{indexSymbol} Daily Trajectory</span>
             </span>
           }
-          subtitle="Verified historical & live OHLCV series across all EGX instruments"
+          subtitle={`Verified historical & live OHLCV candlestick series (${regionProfile.exchangeName})`}
           actions={
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <StockSearchBar
@@ -759,20 +903,33 @@ export const OverviewPage: React.FC = () => {
                 includeBenchmarks={true}
                 className="w-56"
               />
-              {(['EGX30.INDX', 'COMI.EGX'] as const).map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => setIndexSymbol(sym)}
-                  className={`px-2 py-1 rounded border text-xs font-mono ${
-                    indexSymbol === sym
-                      ? 'bg-sky-600 text-white border-sky-600'
-                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  {sym.replace(/\.(EGX|INDX)$/, '')}
-                </button>
-              ))}
+              {Array.from(
+                new Set(
+                  [
+                    regionProfile.mainIndexSymbol,
+                    marketRegion === 'US' ? 'NDX.INDX' : null,
+                    marketRegion === 'US' ? 'IXIC.INDX' : null,
+                    marketRegion === 'JP' ? 'TOPIX.INDX' : null,
+                    stocks[0]?.symbol ?? regionProfile.stocks[0]?.symbol,
+                    stocks[1]?.symbol ?? regionProfile.stocks[1]?.symbol,
+                  ].filter((x): x is string => Boolean(x)),
+                ),
+              )
+                .slice(0, 4)
+                .map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => setIndexSymbol(sym)}
+                    className={`px-2 py-1 rounded border text-xs font-mono ${
+                      indexSymbol === sym
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {sym.replace(/\.(EGX|INDX)$/, '')}
+                  </button>
+                ))}
               <button
                 type="button"
                 onClick={() => {
@@ -789,7 +946,7 @@ export const OverviewPage: React.FC = () => {
             dataSource: `${barSource} (${indexSymbol})`,
             lastUpdated: overview.asOfDate,
             timeframe: '1D (Trailing 365 Bars)',
-            currency: indexSymbol.includes('INDX') ? 'PTS' : currency,
+            currency: indexSymbol.includes('INDX') ? 'PTS' : regionProfile.currencyCode,
             units: indexSymbol.includes('INDX') ? 'Index Points' : 'Price / Share',
             dataStatus: 'VERIFIED',
           }}
@@ -803,9 +960,9 @@ export const OverviewPage: React.FC = () => {
 
         <ChartFrame
           title="Sector 1D Weighted Performance"
-          subtitle="Top 10 EGX sectors sorted by turnover"
+          subtitle={`Top ${(overview.sectors ?? []).slice(0, 10).length} ${regionProfile.countryName} sectors sorted by turnover`}
           footer={{
-            dataSource: 'EGX_Sectors_latest',
+            dataSource: `${marketRegion}_Sectors_Live`,
             lastUpdated: overview.asOfDate,
             timeframe: '1D',
             currency: 'PCT',
@@ -823,7 +980,7 @@ export const OverviewPage: React.FC = () => {
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <h3 className="text-sm font-semibold">Top Daily Movers (Gainers &amp; Losers)</h3>
             <span className="text-[11px] font-mono text-slate-400">
-              {overview.asOfDate}
+              {regionProfile.flag} {overview.asOfDate}
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -832,7 +989,7 @@ export const OverviewPage: React.FC = () => {
                 <tr>
                   <th className="text-start px-3 py-2 font-medium">Symbol</th>
                   <th className="text-start px-3 py-2 font-medium">Sector</th>
-                  <th className="text-end px-3 py-2 font-medium">Close ({currency})</th>
+                  <th className="text-end px-3 py-2 font-medium">Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})</th>
                   <th className="text-end px-3 py-2 font-medium">1D %</th>
                   <th className="text-end px-3 py-2 font-medium">Rel Vol</th>
                 </tr>
@@ -862,7 +1019,7 @@ export const OverviewPage: React.FC = () => {
                         {s.sector}
                       </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
-                        {formatPrice(s.close, currency, usdEgp)}
+                        {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                       </td>
                       <td
                         className={`px-3 py-2 text-end font-mono tabular-nums font-medium ${
@@ -889,14 +1046,16 @@ export const OverviewPage: React.FC = () => {
                 ? 'Highest Turnover & Statistical Anomalies'
                 : 'Most Active by Turnover'}
             </h3>
-            <span className="text-[11px] font-mono text-slate-400">EGX Liquidity</span>
+            <span className="text-[11px] font-mono text-slate-400">
+              {regionProfile.countryName} Liquidity
+            </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="text-start px-3 py-2 font-medium">Symbol</th>
-                  <th className="text-end px-3 py-2 font-medium">Close ({currency})</th>
+                  <th className="text-end px-3 py-2 font-medium">Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})</th>
                   <th className="text-end px-3 py-2 font-medium">Turnover</th>
                   <th className="text-end px-3 py-2 font-medium">5D %</th>
                   <th className="text-end px-3 py-2 font-medium">Rel Vol</th>
@@ -916,10 +1075,10 @@ export const OverviewPage: React.FC = () => {
                       </div>
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
-                      {formatPrice(s.close, currency, usdEgp)}
+                      {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
-                      {formatCompactNumber(s.dollarVolume, currency, usdEgp)}
+                      {formatRegionalCompact(s.dollarVolume, s.currency, currency, usdEgp)}
                     </td>
                     <td
                       className={`px-3 py-2 text-end font-mono tabular-nums ${
@@ -937,6 +1096,76 @@ export const OverviewPage: React.FC = () => {
             </table>
           </div>
         </div>
+      </div>
+
+      {/* Live Regional News Wire (Every Market) */}
+      <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Newspaper className="w-4 h-4 text-sky-500" />
+            <h3 className="text-sm font-semibold">
+              {regionProfile.flag} {regionProfile.countryName} Live Market News Wire
+            </h3>
+            {newsSources.length > 0 && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                {newsSources.slice(0, 3).join(' · ')}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/news')}
+            className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline"
+          >
+            Full {marketRegion} News Feed →
+          </button>
+        </div>
+        {newsLoading && news.length === 0 ? (
+          <div className="p-4 text-xs text-slate-500 font-mono">
+            Loading live {regionProfile.countryName} headlines...
+          </div>
+        ) : news.length === 0 ? (
+          <div className="p-4 text-xs text-slate-500">
+            No live headlines currently returned for {regionProfile.countryName}.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100 dark:divide-slate-800/80">
+            {news.slice(0, 6).map((art) => (
+              <a
+                key={art.id}
+                href={art.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 flex flex-col justify-between gap-2 transition-colors border-b border-slate-100 dark:border-slate-800/60"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                    <span className="text-sky-600 dark:text-sky-400 truncate">{art.dataSource}</span>
+                    <span
+                      className={
+                        art.sentimentLabel === 'POSITIVE'
+                          ? 'text-emerald-500 font-semibold shrink-0'
+                          : art.sentimentLabel === 'NEGATIVE'
+                            ? 'text-rose-500 font-semibold shrink-0'
+                            : 'text-slate-400 shrink-0'
+                      }
+                    >
+                      {art.sentimentLabel}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium text-slate-900 dark:text-slate-100 line-clamp-2 leading-snug flex items-start gap-1">
+                    <span className="flex-1">{art.title}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0 mt-0.5 opacity-50" />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
+                  <span>{art.publishedAt}</span>
+                  <span>{art.relatedSector}</span>
+                </div>
+              </a>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

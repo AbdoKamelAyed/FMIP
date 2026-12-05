@@ -4,17 +4,54 @@ import type {
   DisplayCurrency,
   DividendEvent,
   LanguageCode,
+  LiveTickFrame,
   MacroIndicator,
   MarketOverviewPayload,
+  MarketRegion,
   NewsArticle,
   ProviderStatus,
+  RegionalMarketSnapshot,
   SectorSummary,
   StockSnapshot,
   ThemeMode,
   ViewMode,
-  MarketRegion,
 } from '../shared/types.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { detectMarketEvents } from '../engines/eventDetection.ts';
+
+function buildOverviewFromRegionalSnapshot(
+  snap: RegionalMarketSnapshot,
+  macroHighlights: MacroIndicator[],
+): MarketOverviewPayload {
+  const active = snap.stocks.filter((s) => s.volume > 0 || s.close > 0);
+  const totalTurnoverEGP = snap.stocks.reduce(
+    (sum, s) => sum + Math.round((s.dollarVolume / Math.max(snap.rateToUsd, 0.01)) * snap.usdEgpRate),
+    0,
+  );
+  const events = detectMarketEvents(snap.stocks);
+
+  return {
+    asOfDate: snap.asOfDate,
+    usdEgpRate: snap.usdEgpRate,
+    totalStocks: snap.stocks.length,
+    advancers: snap.advancers,
+    decliners: snap.decliners,
+    unchanged: snap.unchanged,
+    totalTurnoverEGP,
+    egx30Latest: null,
+    egx30Prev: null,
+    shariahLatest: null,
+    topGainers: [...active].sort((a, b) => b.changePercent - a.changePercent).slice(0, 8),
+    topLosers: [...active].sort((a, b) => a.changePercent - b.changePercent).slice(0, 8),
+    mostActiveTurnover: [...active].sort((a, b) => b.dollarVolume - a.dollarVolume).slice(0, 8),
+    mostActiveRelVol: [...active].sort((a, b) => (b.relVolume ?? 0) - (a.relVolume ?? 0)).slice(0, 8),
+    sectors: snap.sectors,
+    events: events.slice(0, 20),
+    macroHighlights,
+    egx0Feed: null,
+    dataStatus: 'VERIFIED_EOD_SNAPSHOT',
+  };
+}
 
 interface AppState {
   theme: ThemeMode;
@@ -32,8 +69,13 @@ interface AppState {
   baseEgxSectors: SectorSummary[];
   baseEgxOverview: MarketOverviewPayload | null;
 
+  // Regional live state
+  regionSnapshot: RegionalMarketSnapshot | null;
+  liveTicks: LiveTickFrame | null;
+
   // Market State
   loading: boolean;
+  regionLoading: boolean;
   error: string | null;
   overview: MarketOverviewPayload | null;
   stocks: StockSnapshot[];
@@ -48,6 +90,8 @@ interface AppState {
   newsSources: string[];
   newsStatus: 'LIVE' | 'UNAVAILABLE' | null;
   newsMessage: string;
+  newsRegion: MarketRegion | null;
+  newsLoading: boolean;
   providers: ProviderStatus[];
   liveEvents: DetectedEvent[];
 
@@ -62,9 +106,10 @@ interface AppState {
   setSidebarOpen: (open: boolean) => void;
   setMarketRegion: (region: MarketRegion) => void;
   bootstrapMarketData: () => Promise<void>;
-  refreshNews: (q?: string) => Promise<void>;
+  refreshNews: (q?: string, region?: MarketRegion) => Promise<void>;
   refreshProviders: () => Promise<void>;
   pushLiveEvents: (ev: DetectedEvent[]) => void;
+  applyLiveTicks: (frame: LiveTickFrame) => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -81,8 +126,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   baseEgxStocks: [],
   baseEgxSectors: [],
   baseEgxOverview: null,
+  regionSnapshot: null,
+  liveTicks: null,
 
   loading: true,
+  regionLoading: false,
   error: null,
   overview: null,
   stocks: [],
@@ -97,6 +145,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   newsSources: [],
   newsStatus: null,
   newsMessage: '',
+  newsRegion: null,
+  newsLoading: false,
   providers: [],
   liveEvents: [],
 
@@ -132,15 +182,47 @@ export const useAppStore = create<AppState>((set, get) => ({
     localStorage.setItem('fmip_market_region', region);
     if (region === 'EGX') {
       const { baseEgxStocks, baseEgxSectors, baseEgxOverview } = get();
+      const egxQuery = INTERNATIONAL_MARKETS.EGX.newsQuery;
       set({
         marketRegion: 'EGX',
+        regionSnapshot: null,
+        regionLoading: true,
         stocks: baseEgxStocks.length > 0 ? baseEgxStocks : get().stocks,
         sectors: baseEgxSectors.length > 0 ? baseEgxSectors : get().sectors,
         overview: baseEgxOverview ?? get().overview,
+        liveEvents: baseEgxOverview?.events ?? get().liveEvents,
         selectedSymbol: 'COMI.EGX',
         chartSymbol: 'COMI.EGX',
+        news: [],
+        newsSources: [],
+        newsStatus: null,
+        newsMessage: '',
+        newsRegion: 'EGX',
+        newsLoading: true,
       });
-      void get().refreshNews('Egypt economy OR EGX OR Cairo banking');
+      void get().refreshNews(egxQuery, 'EGX');
+
+      fetch('/api/market/region/EGX?limit=400')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((egxSnap: RegionalMarketSnapshot | null) => {
+          if (!egxSnap || get().marketRegion !== 'EGX') return;
+          const existing = get().baseEgxStocks.length > 0 ? get().baseEgxStocks : get().stocks;
+          const bySym = new Map(existing.map((s) => [s.symbol, s]));
+          for (const st of egxSnap.stocks) {
+            if (!bySym.has(st.symbol)) {
+              bySym.set(st.symbol, st);
+            }
+          }
+          const mergedStocks = Array.from(bySym.values());
+          set({
+            regionLoading: false,
+            regionSnapshot: { ...egxSnap, stocks: mergedStocks },
+            stocks: mergedStocks,
+          });
+        })
+        .catch(() => {
+          if (get().marketRegion === 'EGX') set({ regionLoading: false });
+        });
       return;
     }
 
@@ -148,37 +230,105 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!market) return;
 
     const currentOverview = get().overview;
-    const regionOverview: MarketOverviewPayload = {
+    const initialSnap: RegionalMarketSnapshot = {
+      region,
       asOfDate: new Date().toISOString().slice(0, 10),
+      fetchedAt: new Date().toISOString(),
+      feedStatus: 'CACHED_FALLBACK',
+      mainIndexSymbol: market.mainIndexSymbol,
+      mainIndexName: market.mainIndexName,
+      mainIndexClose: market.mainIndexClose,
+      mainIndexChangePct: market.mainIndexChangePct,
+      currencyCode: market.currencyCode,
+      rateToUsd: market.rateToUsd,
       usdEgpRate: currentOverview?.usdEgpRate ?? 54.07,
-      totalStocks: market.stocks.length,
+      turnoverLocalFormatted: market.turnoverLocalFormatted,
       advancers: market.advancers,
       decliners: market.decliners,
       unchanged: market.unchanged,
-      totalTurnoverEGP: 5000000000,
-      egx30Latest: null,
-      egx30Prev: null,
-      shariahLatest: null,
-      topGainers: [...market.stocks].sort((a, b) => b.changePercent - a.changePercent).slice(0, 8),
-      topLosers: [...market.stocks].sort((a, b) => a.changePercent - b.changePercent).slice(0, 8),
-      mostActiveTurnover: [...market.stocks].sort((a, b) => b.dollarVolume - a.dollarVolume).slice(0, 8),
-      mostActiveRelVol: [...market.stocks].sort((a, b) => (b.relVolume ?? 0) - (a.relVolume ?? 0)).slice(0, 8),
+      stocks: market.stocks,
       sectors: market.sectors,
-      events: [],
-      macroHighlights: currentOverview?.macroHighlights ?? [],
-      egx0Feed: null,
-      dataStatus: 'VERIFIED_EOD_SNAPSHOT',
+      schedule: {
+        region,
+        exchangeName: market.exchangeName,
+        timezone: 'UTC',
+        timezoneShort: 'UTC',
+        localTimeStr: '--:--:--',
+        localDateStr: new Date().toISOString().slice(0, 10),
+        localDayName: '',
+        tradingDaysLabel: 'Mon – Fri',
+        tradingDaysLabelAr: 'الإثنين – الجمعة',
+        tradingHoursLabel: '',
+        isTradingDay: true,
+        isHoliday: false,
+        holidayName: null,
+        isOpen: false,
+        phase: 'CLOSED',
+        statusLabelEn: 'LOADING',
+        statusLabelAr: 'جاري التحميل',
+        nextEventLabelEn: '',
+        nextEventLabelAr: '',
+        countdownSeconds: 0,
+        nextSessionDate: '',
+        nextSessionDayName: '',
+        sessionProgressPct: 0,
+        windows: [],
+        upcomingHolidays: [],
+      },
     };
+
+    const initialOverview = buildOverviewFromRegionalSnapshot(
+      initialSnap,
+      currentOverview?.macroHighlights ?? [],
+    );
 
     set({
       marketRegion: region,
+      regionLoading: true,
+      regionSnapshot: initialSnap,
       stocks: market.stocks,
       sectors: market.sectors,
-      overview: regionOverview,
-      selectedSymbol: market.stocks[0]?.symbol ?? get().selectedSymbol,
-      chartSymbol: market.stocks[0]?.symbol ?? get().chartSymbol,
+      overview: initialOverview,
+      liveEvents: initialOverview.events,
+      selectedSymbol: market.stocks[0]?.symbol ?? market.mainIndexSymbol,
+      chartSymbol: market.stocks[0]?.symbol ?? market.mainIndexSymbol,
+      news: [],
+      newsSources: [],
+      newsStatus: null,
+      newsMessage: '',
+      newsRegion: region,
+      newsLoading: true,
     });
-    void get().refreshNews(market.newsQuery);
+    void get().refreshNews(market.newsQuery, region);
+
+    // Fetch live real-time TradingView + Yahoo snapshot for the region
+    fetch(`/api/market/region/${encodeURIComponent(region)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((liveSnap: RegionalMarketSnapshot | null) => {
+        if (!liveSnap || get().marketRegion !== region) return;
+        const liveOv = buildOverviewFromRegionalSnapshot(
+          liveSnap,
+          get().overview?.macroHighlights ?? [],
+        );
+        const curSel = get().selectedSymbol;
+        const hasCurSel = liveSnap.stocks.some((s) => s.symbol === curSel);
+        const firstSym = liveSnap.stocks[0]?.symbol ?? market.mainIndexSymbol;
+        set({
+          regionLoading: false,
+          regionSnapshot: liveSnap,
+          stocks: liveSnap.stocks,
+          sectors: liveSnap.sectors,
+          overview: liveOv,
+          liveEvents: liveOv.events,
+          selectedSymbol: hasCurSel ? curSel : firstSym,
+          chartSymbol: hasCurSel ? curSel : firstSym,
+        });
+      })
+      .catch(() => {
+        if (get().marketRegion === region) {
+          set({ regionLoading: false });
+        }
+      });
   },
 
   bootstrapMarketData: async () => {
@@ -202,22 +352,46 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const activeRegion = get().marketRegion;
       const isEgx = activeRegion === 'EGX';
-      const intlMarket = !isEgx ? INTERNATIONAL_MARKETS[activeRegion] : null;
 
       set({
         loading: false,
         baseEgxStocks: stJson.stocks,
         baseEgxSectors: overview.sectors,
         baseEgxOverview: overview,
-        overview: isEgx || !intlMarket ? overview : get().overview,
-        stocks: isEgx || !intlMarket ? stJson.stocks : intlMarket.stocks,
-        sectors: isEgx || !intlMarket ? overview.sectors : intlMarket.sectors,
+        overview: isEgx ? overview : get().overview,
+        stocks: isEgx ? stJson.stocks : get().stocks,
+        sectors: isEgx ? overview.sectors : get().sectors,
         dividends: divJson.calendar,
         comiDividends: divJson.comiHistory,
         cbeAndFx: overview.macroHighlights,
         providers: provJson.providers,
         liveEvents: overview.events,
       });
+
+      if (!isEgx) {
+        get().setMarketRegion(activeRegion);
+      } else {
+        if (get().newsStatus === null) {
+          void get().refreshNews(INTERNATIONAL_MARKETS.EGX.newsQuery, 'EGX');
+        }
+        fetch('/api/market/region/EGX?limit=400')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((egxSnap: RegionalMarketSnapshot | null) => {
+            if (!egxSnap || get().marketRegion !== 'EGX') return;
+            const bySym = new Map(stJson.stocks.map((s) => [s.symbol, s]));
+            for (const st of egxSnap.stocks) {
+              if (!bySym.has(st.symbol)) {
+                bySym.set(st.symbol, st);
+              }
+            }
+            const mergedStocks = Array.from(bySym.values());
+            set({
+              regionSnapshot: { ...egxSnap, stocks: mergedStocks },
+              stocks: mergedStocks,
+            });
+          })
+          .catch(() => {});
+      }
 
       // Fetch live World Bank + FX history asynchronously without blocking UI
       fetch('/api/macro')
@@ -240,28 +414,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  refreshNews: async (q?: string) => {
+  refreshNews: async (q?: string, regionOverride?: MarketRegion) => {
+    const targetRegion = regionOverride ?? get().marketRegion;
+    const defaultQuery = INTERNATIONAL_MARKETS[targetRegion]?.newsQuery ?? 'Egypt economy OR EGX';
+    const effectiveQuery = q?.trim() || defaultQuery;
+    set({ newsLoading: true });
     try {
-      const queryParam = q ? `?q=${encodeURIComponent(q)}` : '';
-      const res = await fetch(`/api/news${queryParam}`);
+      const url = `/api/news?region=${encodeURIComponent(targetRegion)}&q=${encodeURIComponent(effectiveQuery)}`;
+      const res = await fetch(url);
       const json = (await res.json()) as {
+        region?: MarketRegion;
         articles: NewsArticle[];
         activeSources?: string[];
         feedStatus: 'LIVE' | 'UNAVAILABLE';
         statusMessage: string;
       };
+      if (get().marketRegion !== targetRegion) return;
       set({
         news: json.articles ?? [],
         newsSources: json.activeSources ?? [],
         newsStatus: json.feedStatus,
         newsMessage: json.statusMessage ?? '',
+        newsRegion: json.region ?? targetRegion,
+        newsLoading: false,
       });
     } catch (err) {
+      if (get().marketRegion !== targetRegion) return;
       set({
         news: [],
         newsSources: [],
         newsStatus: 'UNAVAILABLE',
         newsMessage: err instanceof Error ? err.message : 'Unable to reach news feed',
+        newsRegion: targetRegion,
+        newsLoading: false,
       });
     }
   },
@@ -278,4 +463,48 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   pushLiveEvents: (ev) => set({ liveEvents: ev }),
+
+  applyLiveTicks: (frame: LiveTickFrame) => {
+    const state = get();
+    const isRegionOpen = frame.marketOpenMap?.[state.marketRegion] === true;
+    const isCommOpen = frame.commoditiesOpen === true;
+
+    const patchList = (list: StockSnapshot[]) => {
+      if (!isRegionOpen) return list;
+      return list.map((s) => {
+        const t = frame.equities[s.symbol];
+        return t ? { ...s, close: t.close, changePercent: t.changePercent, volume: t.volume } : s;
+      });
+    };
+
+    const nextStocks = patchList(state.stocks);
+    const regIdx = frame.indices[state.marketRegion];
+    const nextRegionSnap = state.regionSnapshot
+      ? {
+          ...state.regionSnapshot,
+          usdEgpRate: isCommOpen && frame.fx.usdEgp ? frame.fx.usdEgp : state.regionSnapshot.usdEgpRate,
+          mainIndexClose: isRegionOpen && regIdx?.price ? regIdx.price : state.regionSnapshot.mainIndexClose,
+          mainIndexChangePct: isRegionOpen && regIdx ? regIdx.changePct : state.regionSnapshot.mainIndexChangePct,
+          stocks: patchList(state.regionSnapshot.stocks),
+        }
+      : null;
+
+    const nextOverview = state.overview
+      ? {
+          ...state.overview,
+          usdEgpRate: isCommOpen && frame.fx.usdEgp ? frame.fx.usdEgp : state.overview.usdEgpRate,
+          topGainers: patchList(state.overview.topGainers),
+          topLosers: patchList(state.overview.topLosers),
+          mostActiveTurnover: patchList(state.overview.mostActiveTurnover),
+          mostActiveRelVol: patchList(state.overview.mostActiveRelVol),
+        }
+      : null;
+
+    set({
+      liveTicks: frame,
+      stocks: nextStocks,
+      regionSnapshot: nextRegionSnap,
+      overview: nextOverview,
+    });
+  },
 }));

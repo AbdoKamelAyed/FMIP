@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
@@ -6,19 +6,39 @@ import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
-import { formatCompactNumber, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import {
+  formatRegionalCompact,
+  formatRegionalPrice,
+  formatSignedPct,
+} from '../utils/formatters.ts';
 
 export const WatchlistsPage: React.FC = () => {
-  const { stocks, overview, currency, setSelectedSymbol } = useAppStore();
+  const { stocks, overview, liveTicks, marketRegion, selectedSymbol, currency, setSelectedSymbol } =
+    useAppStore();
   const { watchlists, saveWatchlist, deleteWatchlist, user } = useFirebase();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
 
   const [activeId, setActiveId] = useState<string>(watchlists[0]?.id ?? '');
   const [newListName, setNewListName] = useState('');
-  const [addSym, setAddSym] = useState('COMI.EGX');
+  const [addSym, setAddSym] = useState(selectedSymbol || 'COMI.EGX');
+
+  useEffect(() => {
+    if (selectedSymbol) setAddSym(selectedSymbol);
+  }, [selectedSymbol, marketRegion]);
 
   const activeWl = watchlists.find((w) => w.id === activeId) ?? watchlists[0];
-  const stockMap = useMemo(() => new Map(stocks.map((s) => [s.symbol, s])), [stocks]);
+  const stockMap = useMemo(() => {
+    const eq = liveTicks?.equities ?? {};
+    return new Map(
+      stocks.map((s) => {
+        const tk = eq[s.symbol];
+        return [
+          s.symbol,
+          tk ? { ...s, close: tk.close, changePercent: tk.changePercent, volume: tk.volume } : s,
+        ];
+      }),
+    );
+  }, [stocks, liveTicks]);
   const wlStocks = useMemo(
     () => (activeWl?.symbols ?? []).map((sym) => stockMap.get(sym)).filter((x): x is NonNullable<typeof x> => Boolean(x)),
     [activeWl, stockMap],
@@ -171,7 +191,7 @@ export const WatchlistsPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-2 truncate max-w-[180px]">{s.name}</td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
-                        {formatPrice(s.close, currency, usdEgp)}
+                        {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                       </td>
                       <td
                         className={`px-3 py-2 text-end font-mono tabular-nums ${
@@ -188,7 +208,7 @@ export const WatchlistsPage: React.FC = () => {
                         {formatSignedPct(s.change5dPercent)}
                       </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
-                        {formatCompactNumber(s.dollarVolume, currency, usdEgp)}
+                        {formatRegionalCompact(s.dollarVolume, s.currency, currency, usdEgp)}
                       </td>
                       <td className="px-3 py-2 text-end">
                         <button

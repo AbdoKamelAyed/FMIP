@@ -1,0 +1,139 @@
+export interface VersionRelease {
+  version: string;
+  codename: string;
+  releaseDate: string;
+  isLatest: boolean;
+  status: 'LIVE_PRODUCTION' | 'STABLE' | 'ARCHIVED';
+  summaryEn: string;
+  summaryAr: string;
+  highlightsEn: string[];
+  highlightsAr: string[];
+  tags: string[];
+}
+
+export const VERSION_RELEASES: VersionRelease[] = [
+  {
+    version: 'v2.4.0',
+    codename: 'Wall Street & Multi-Feed Intelligence',
+    releaseDate: '2026-12-05',
+    isLatest: true,
+    status: 'LIVE_PRODUCTION',
+    summaryEn: 'Dedicated Wall Street (NYSE & NASDAQ) hub, 30+ multi-source regulatory/local news engine per market, bilingual second-by-second live news timeline, native push notifications, and full PWA app installability.',
+    summaryAr: 'تخصيص مركز بورصة وول ستريت (نيويورك وناسداك)، محرك أخبار 30+ مصدراً حكومياً ومحلياً لكل سوق، خط زمني للأخبار ثانية بثانية، إشعارات المتصفح الفورية وتثبيت التطبيق PWA.',
+    highlightsEn: [
+      'Wall Street Dedicated Hub: Instant 1-click access to NYSE & NASDAQ, S&P 500, Dow Jones, and Nasdaq 100 tickers.',
+      '30+ Verified News Sources per Country: Comprehensive registry covering Government & Regulators (SEC, Fed, CBE, FRA, CMA, SAMA, SCA, PBOC, HKMA, FSA, RBI, BoE), Local Financial Wires, and Global Media.',
+      'Bilingual Live Timeline: Dynamic second-by-second chronological news feed with Arabic translations, sector tags, and sentiment analysis.',
+      'Native Notification System: Web Notifications API with permission management, synthesized two-tone audio chimes, and instant test alert trigger.',
+      'PWA App Installation: Service Worker precaching, install prompts, standalone mode, and guided modal for iOS and Desktop.',
+    ],
+    highlightsAr: [
+      'مركز بورصة وول ستريت: وصول فوري بنقرة واحدة لأسهم ومؤشرات نيويورك وناسداك، وداو جونز وإس آند بي 500.',
+      'أكثر من 30 مصدراً إخبارياً موثوقاً لكل دولة: تغطية شاملة للهيئات الحكومية والرقابية والبنوك المركزية والصحف المحلية والشبكات العالمية.',
+      'خط زمني إخباري مباشر ثنائي اللغة: بث ثانية بثانية مع تصنيف القطاعات باللغتين العربية والإنجليزية وتحليل المشاعر.',
+      'نظام إشعارات أصلي متكامل: تنبيهات المتصفح الفورية مع نغمة صوتية تفاعلية وزر تجربة فوري.',
+      'تثبيت التطبيق كـ PWA: تخزين مؤقت للعمل بدون إنترنت، ونافذة إرشادية لتثبيت التطبيق على آيفون والكمبيوتر.',
+    ],
+    tags: ['Wall Street', '30+ News Feeds', 'Bilingual Timeline', 'PWA Install', 'Push Notifications'],
+  },
+  {
+    version: 'v2.3.0',
+    codename: '9 Global Market Capitals & Market Working Hours',
+    releaseDate: '2026-12-01',
+    isLatest: false,
+    status: 'STABLE',
+    summaryEn: 'Expansion to 9 world financial capitals with local exchange micro-breakdowns, market nature knowledge bases, open/close status countdowns, and price freezing.',
+    summaryAr: 'التوسع إلى 9 عواصم مالية عالمية مع تفصيل البورصات المحلية، ساعات العمل، وموسوعة طبيعة عمل الأسواق.',
+    highlightsEn: [
+      '9 Global Regions: Egypt (EGX), US (NYSE/NASDAQ), Saudi Arabia (Tadawul), UAE (DFM/ADX), China (SSE/SZSE), Hong Kong (HKEX), Tokyo (TSE), India (NSE/BSE), and London (LSE).',
+      'Market State Integrity: Real-time timezone checks, price change freezing when markets are closed, and next-session countdowns.',
+      'Deep Market Nature Profiles: Auction mechanisms, settlement cycles (T+0 to T+2), benchmark weightings, and regulatory frameworks.',
+    ],
+    highlightsAr: [
+      '9 أسواق مالية عالمية: مصر، أمريكا، السعودية، الإمارات، الصين، هونغ كونغ، طوكيو، الهند، ولندن.',
+      'ضبط حالات الأسواق: التحقق اللحظي من التوقيت، تجميد الأسعار عند إغلاق السوق، والعد التنازلي للجلسة القادمة.',
+      'ملفات طبيعة الأسواق: آليات المزادات، دورات التسوية، ومنهجيات احتساب المؤشرات الرئيسية.',
+    ],
+    tags: ['Global Markets', 'Tokyo TSE', 'Hong Kong HKEX', 'Market Calendars', 'Price Freezing'],
+  },
+  {
+    version: 'v2.2.0',
+    codename: 'Candlestick Telemetry & Quantitative Scanner',
+    releaseDate: '2026-11-20',
+    isLatest: false,
+    status: 'STABLE',
+    summaryEn: 'High-frequency WebSocket price telemetry, interactive Lightweight Charts with EMA overlays, and real-time market scanner.',
+    summaryAr: 'بث البيانات اللحظية عبر WebSocket، رسوم الشموع اليابانية التفاعلية مع المتوسطات المتحركة، والماسح الكمي.',
+    highlightsEn: [
+      'Interactive Lightweight Price Chart: Synchronized candlesticks, bar volume, EMA 20/50/200, and crosshair tooltip telemetry.',
+      'Quantitative Market Scanner: Multi-factor filters for relative volume breakouts, 52-week highs, and RSI oversold/overbought conditions.',
+      'Dividend Tracking & Yield Engine: Full historical payout schedules and ex-dividend notifications.',
+    ],
+    highlightsAr: [
+      'شارت الشموع اليابانية المتطور: تزامن لحظي، أحجام التداول، والمتوسطات المتحركة 20/50/200.',
+      'ماسح السوق الكمي: فلاتر لاكتشاف اختراقات السيولة، قمم 52 أسبوعاً، ومؤشر القوة النسبية RSI.',
+      'محرك التوزيعات النقدية: سجل التوزيعات التاريخية ومواعيد الاستحقاق والصرف.',
+    ],
+    tags: ['Lightweight Charts', 'Candlesticks', 'Market Scanner', 'WebSockets'],
+  },
+  {
+    version: 'v2.1.0',
+    codename: 'AI Quantitative Analyst & Risk Engine',
+    releaseDate: '2026-11-05',
+    isLatest: false,
+    status: 'STABLE',
+    summaryEn: 'Integrated AI analyst for instant multi-perspective financial synthesis, Monte Carlo risk simulation, and macroeconomic dashboards.',
+    summaryAr: 'المحلل الذكي للتقارير الاستثمارية، محاكاة مخاطر مونت كارلو، ولوحات الاقتصاد الكلي.',
+    highlightsEn: [
+      'Gemini AI Analyst: Automated bull/bear fundamental synthesis, earnings interpretations, and news summaries.',
+      'Portfolio Value at Risk (VaR): Historical simulation, parametric VaR, stress tests, and sector correlation matrices.',
+      'Macro & Commodities Hub: Brent crude, gold prices, CBE policy rates, and sovereign FX tracking.',
+    ],
+    highlightsAr: [
+      'المحلل المالي الذكي: تقييم الفرص الاستثمارية والسيناريوهات الصعودية والهبوطية وملخص الأخبار.',
+      'محاكاة القيمة المعرضة للمخاطر (VaR): اختبارات الضغط ومصفوفة الارتباط بين القطاعات.',
+      'مركز الذهب والسلع: خام برنت، أسعار الذهب، وأسعار الفائدة الصادرة عن البنوك المركزية.',
+    ],
+    tags: ['AI Analyst', 'Monte Carlo', 'Portfolio Risk', 'Commodities'],
+  },
+  {
+    version: 'v2.0.0',
+    codename: 'Next-Gen Fintech UI & Cairo Typography',
+    releaseDate: '2026-10-15',
+    isLatest: false,
+    status: 'STABLE',
+    summaryEn: 'Complete architectural overhaul with glassmorphism dark/light design system, bilingual Arabic/English Cairo font typography, and high-density terminal layout.',
+    summaryAr: 'إعادة تصميم شاملة للواجهة بتصميم زجاجي، خط كايرو العربي الأنيق، وتخطيط منصة التداول الاحترافية.',
+    highlightsEn: [
+      'Bilingual Support: Seamless toggle between English (LTR) and Arabic (RTL) across all 20+ analytical screens.',
+      'Fintech Terminal Design: High-contrast data grids, zero clutter, ergonomic color contrast for prolonged monitoring.',
+      'Dynamic Currency Conversion: Real-time calculation across USD, EGP, SAR, AED, JPY, GBP, CNY, HKD, and INR.',
+    ],
+    highlightsAr: [
+      'دعم كامل للغة العربية والإنجليزية عبر كافة شاشات المنصة والتحليلات.',
+      'تصميم مالي احترافي: جداول بيانات عالية الوضوح وتباين مريح للعين أثناء جلسات التداول.',
+      'محول عملات فوري متعدد العملات: الدولار، الجنيه، الريال، الدرهم، الين، والإسترليني.',
+    ],
+    tags: ['Fintech UI', 'Bilingual Arabic', 'Cairo Font', 'Dark Mode'],
+  },
+  {
+    version: 'v1.0.0',
+    codename: 'Genesis EGX Scraper & Terminal',
+    releaseDate: '2026-09-01',
+    isLatest: false,
+    status: 'ARCHIVED',
+    summaryEn: 'Foundation release delivering real-time scraping of Egyptian Exchange equities, EGX30 index tracking, and core reporting.',
+    summaryAr: 'الإصدار التأسيسي الأول لرصد أسهم البورصة المصرية ومؤشر EGX30 والتقارير الأساسية.',
+    highlightsEn: [
+      'Real-time EGX order book and EOD settlement ingestion.',
+      'Core financial ratios: P/E, P/B, Dividend Yield, and Market Cap.',
+      'Basic news scraping from local Egyptian newspapers.',
+    ],
+    highlightsAr: [
+      'رصد جلسات التداول والتسويات اليومية للبورصة المصرية.',
+      'المؤشرات المالية الأساسية: مضاعف الربحية، القيمة الدفترية، وتوزيعات الأرباح.',
+      'جمع الأخبار المالية من الصحف المصرية المحلية.',
+    ],
+    tags: ['Genesis', 'EGX30', 'Real-time Scraper'],
+  },
+];

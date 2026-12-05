@@ -5,7 +5,7 @@ export type ThemeMode = 'dark' | 'light';
 export type ViewMode = 'executive' | 'research';
 export type DisplayCurrency = 'EGP' | 'USD';
 export type UniverseFilter = 'ALL' | 'EGX30' | 'EGX70' | 'SHARIAH' | 'HIGH_DIV' | 'INFLATION_HEDGE';
-export type MarketRegion = 'EGX' | 'US' | 'SA' | 'UAE' | 'CN' | 'IN';
+export type MarketRegion = 'EGX' | 'US' | 'SA' | 'UAE' | 'CN' | 'HK' | 'JP' | 'IN' | 'UK';
 
 export interface CommodityBar {
   time: string;
@@ -127,16 +127,20 @@ export interface MacroIndicator {
 export interface NewsArticle {
   id: string;
   title: string;
+  titleAr?: string;
   url: string;
   sourceDomain: string;
+  sourceCategory?: 'government' | 'local' | 'global';
   publishedAt: string;
   language: string;
   tone: number | null;
   sentimentLabel: 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE';
   relatedSector: string;
+  relatedSectorAr?: string;
   relatedSymbols: string[];
   dataSource: string;
   summary?: string;
+  summaryAr?: string;
 }
 
 export interface DetectedEvent {
@@ -652,6 +656,148 @@ export interface DailySessionReportPayload {
   sessionProgressPct: number;
   conclusion: DailyConclusionSummary;
   sessionReports: DailySessionReportEntry[];
+}
+
+export interface MarketCalendarHoliday {
+  date: string;
+  name: string;
+  nameAr: string;
+}
+
+export interface MarketSessionWindow {
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  startLocal: string;
+  endLocal: string;
+  status: 'COMPLETED' | 'ACTIVE' | 'UPCOMING' | 'CLOSED';
+}
+
+export type MarketPhaseCode =
+  | 'PRE_OPEN'
+  | 'OPEN'
+  | 'LUNCH_BREAK'
+  | 'CLOSING_AUCTION'
+  | 'CLOSED'
+  | 'WEEKEND'
+  | 'HOLIDAY';
+
+export interface MarketScheduleInfo {
+  region: MarketRegion;
+  exchangeName: string;
+  timezone: string;
+  timezoneShort: string;
+  localTimeStr: string;
+  localDateStr: string;
+  localDayName: string;
+  tradingDaysLabel: string;
+  tradingDaysLabelAr: string;
+  tradingHoursLabel: string;
+  isTradingDay: boolean;
+  isHoliday: boolean;
+  holidayName: string | null;
+  isOpen: boolean;
+  phase: MarketPhaseCode;
+  statusLabelEn: string;
+  statusLabelAr: string;
+  nextEventLabelEn: string;
+  nextEventLabelAr: string;
+  countdownSeconds: number;
+  nextSessionDate: string;
+  nextSessionDayName: string;
+  sessionProgressPct: number;
+  windows: MarketSessionWindow[];
+  upcomingHolidays: MarketCalendarHoliday[];
+}
+
+export interface ExchangeBreakdown {
+  id: string;
+  name: string;
+  nameAr?: string;
+  count: number;
+  totalCount?: number;
+}
+
+export interface RegionalMarketSnapshot {
+  region: MarketRegion;
+  asOfDate: string;
+  fetchedAt: string;
+  feedStatus: 'LIVE' | 'CACHED_FALLBACK';
+  mainIndexSymbol: string;
+  mainIndexName: string;
+  mainIndexClose: number;
+  mainIndexChangePct: number;
+  currencyCode: string;
+  rateToUsd: number;
+  usdEgpRate: number;
+  turnoverLocalFormatted: string;
+  advancers: number;
+  decliners: number;
+  unchanged: number;
+  stocks: StockSnapshot[];
+  sectors: SectorSummary[];
+  schedule: MarketScheduleInfo;
+  exchanges?: ExchangeBreakdown[];
+  totalListedCount?: number;
+}
+
+export interface LiveTickFrame {
+  type: 'LIVE_TICKS';
+  timestamp: string;
+  serverEpochMs: number;
+  marketOpenMap?: Record<MarketRegion, boolean>;
+  commoditiesOpen?: boolean;
+  indices: Record<string, { price: number; changePct: number; symbol: string; name: string }>;
+  commodities: Record<
+    string,
+    { priceUsd: number; change24hPct: number; high24hUsd: number; low24hUsd: number }
+  >;
+  fx: {
+    usdEgp: number;
+    eurEgp: number;
+    sarUsd: number;
+    aedUsd: number;
+    cnyUsd: number;
+    hkdUsd: number;
+    jpyUsd: number;
+    inrUsd: number;
+    gbpUsd: number;
+  };
+  equities: Record<string, { close: number; changePercent: number; volume: number }>;
+}
+
+export interface ExchangeMechanismItem {
+  code: string;
+  nameEn: string;
+  nameAr: string;
+  focusEn: string;
+  focusAr: string;
+}
+
+export interface MarketNatureProfile {
+  region: MarketRegion;
+  settlementCycle: string;
+  settlementDetailEn: string;
+  settlementDetailAr: string;
+  priceLimitRuleEn: string;
+  priceLimitRuleAr: string;
+  circuitBreakerEn: string;
+  circuitBreakerAr: string;
+  lotAndTickEn: string;
+  lotAndTickAr: string;
+  sessionMechanicsEn: string;
+  sessionMechanicsAr: string;
+  fxAndMacroEn: string;
+  fxAndMacroAr: string;
+  investorMixEn: string;
+  investorMixAr: string;
+  shortSellingAndMarginEn: string;
+  shortSellingAndMarginAr: string;
+  benchmarkMethodologyEn: string;
+  benchmarkMethodologyAr: string;
+  overviewEn: string;
+  overviewAr: string;
+  exchangesDetail: ExchangeMechanismItem[];
 }
 
 

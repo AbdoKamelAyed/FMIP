@@ -5,6 +5,7 @@ import {
   deduplicateAndSortNews,
   formatPublishedDate,
   matchEgxSymbolsInText,
+  matchRegionSymbolsInText,
   parseRssItems,
 } from './newsParser.ts';
 import { detectMarketEvents } from './eventDetection.ts';
@@ -90,6 +91,17 @@ test('NewsParser: matchEgxSymbolsInText detects English, Arabic, and /stock/ lin
 
   const syms2 = matchEgxSymbolsInText('ABUK.EGX dividend boosts fertilizer sector', stocks);
   assert.ok(syms2.includes('ABUK.EGX'));
+});
+
+test('NewsParser: matchRegionSymbolsInText tags US, SA, UAE, CN, HK, JP, IN, and UK equities cleanly', () => {
+  assert.ok(matchRegionSymbolsInText('Nvidia Blackwell GPU demand lifts Apple shares', [], 'US').includes('NVDA.US'));
+  assert.ok(matchRegionSymbolsInText('أرامكو السعودية تعلن عن توزيعات وارتفاع سهم الراجحي', [], 'SA').includes('2222.SR'));
+  assert.ok(matchRegionSymbolsInText('Emaar Properties and ADNOC boost DFM turnover', [], 'UAE').includes('EMAAR.AE'));
+  assert.ok(matchRegionSymbolsInText('Kweichow Moutai and CATL lead Shanghai Shenzhen gains', [], 'CN').includes('600519.SS'));
+  assert.ok(matchRegionSymbolsInText('Alibaba Cloud and Tencent AI lead Hang Seng gains', [], 'HK').includes('0700.HK'));
+  assert.ok(matchRegionSymbolsInText('Toyota Motor and Sony boost Tokyo Nikkei 225', [], 'JP').includes('7203.T'));
+  assert.ok(matchRegionSymbolsInText('Reliance Industries and HDFC Bank drive Nifty 50 higher', [], 'IN').includes('RELIANCE.NS'));
+  assert.ok(matchRegionSymbolsInText('AstraZeneca and Shell lift FTSE 100 in London', [], 'UK').includes('AZN.L'));
 });
 
 test('NewsParser: classifyNewsSentimentAndSector and deduplicateAndSortNews handle bilingual news cleanly', () => {

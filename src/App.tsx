@@ -25,6 +25,7 @@ import { AiAnalystPage } from './pages/AiAnalystPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { DisclosuresHubPage } from './pages/DisclosuresHubPage.tsx';
 import { GoldHubPage } from './pages/GoldHubPage.tsx';
+import { VersionTimelinePage } from './pages/VersionTimelinePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 
 const Bootstrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -84,6 +85,7 @@ export default function App() {
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/disclosures" element={<DisclosuresHubPage />} />
                 <Route path="/gold" element={<GoldHubPage />} />
+                <Route path="/updates" element={<VersionTimelinePage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
