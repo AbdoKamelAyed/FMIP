@@ -29,7 +29,11 @@ export async function detectStaticBackend(): Promise<boolean> {
   if (!backendProbePromise) {
     backendProbePromise = (async () => {
       try {
-        const res = await fetch('/api/health');
+        const signal =
+          typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(3000)
+            : undefined;
+        const res = await fetch('/api/health', signal ? { signal } : undefined);
         const isLive = res.ok && isJsonResponse(res);
         staticModeDetected = !isLive;
       } catch {
@@ -46,6 +50,18 @@ export interface ApiFetchResponse<T> {
   status: number;
   data: T;
   fromStaticFallback: boolean;
+}
+
+function shouldFallbackOnHttpError(url: string, method: string, status: number): boolean {
+  if (status === 404 || status === 502 || status === 503 || status === 504) return true;
+  if (method !== 'GET') return false;
+  return (
+    url.startsWith('/api/market/') ||
+    url.startsWith('/api/providers') ||
+    url.startsWith('/api/macro') ||
+    url.startsWith('/api/events') ||
+    url.startsWith('/api/news')
+  );
 }
 
 export async function apiFetchResult<T>(
@@ -71,8 +87,8 @@ export async function apiFetchResult<T>(
 
   try {
     const res = await fetch(url, init);
-    if (!res.ok && res.status === 404) {
-      staticModeDetected = true;
+    if (!res.ok && shouldFallbackOnHttpError(url, method, res.status)) {
+      if (res.status === 404) staticModeDetected = true;
       const archive = await getStaticArchive();
       const out = await resolveStaticApiEndpointLive(archive, url, method);
       return {

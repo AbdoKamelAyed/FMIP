@@ -5,10 +5,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   buildStaticArchiveFromRawCsv,
+  resolveRuntimeAssetBase,
   resolveStaticApiEndpoint,
   resolveStaticBars,
   type StaticCsvRawBundle,
 } from './staticMarketFallback.ts';
+import { apiFetchResult, setStaticDeploymentForTest } from './apiClient.ts';
 import {
   buildGhPages404Redirect,
   resolveBrowserRouterBasename,
@@ -218,3 +220,14 @@ test('SPA routing preserves /FMIP base path across 404 redirects and root deploy
     'https://abdokamelayed.github.io/FMIP/?p=%2Fcustom-missing',
   );
 });
+
+test('resolveRuntimeAssetBase handles /FMIP and lowercase /fmip paths cleanly', () => {
+  assert.equal(resolveRuntimeAssetBase('/FMIP/stocks', '/'), '/FMIP/');
+  assert.equal(resolveRuntimeAssetBase('/fmip/technical', '/'), '/fmip/');
+  assert.equal(resolveRuntimeAssetBase('/FMIP', '/'), '/FMIP/');
+  assert.equal(resolveRuntimeAssetBase('/technical', '/FMIP/'), '/FMIP/');
+  assert.equal(resolveRuntimeAssetBase('/technical', '/'), '/');
+  assert.equal(typeof apiFetchResult, 'function');
+  assert.equal(typeof setStaticDeploymentForTest, 'function');
+});
+

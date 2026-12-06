@@ -45,7 +45,19 @@ const Bootstrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           <p className="text-slate-600 dark:text-slate-300">{error}</p>
           <button
             type="button"
-            onClick={() => void bootstrapMarketData()}
+            onClick={() => {
+              void (async () => {
+                try {
+                  if ('serviceWorker' in navigator) {
+                    const regs = await navigator.serviceWorker.getRegistrations();
+                    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+                  }
+                } catch {
+                  // ignore SW errors
+                }
+                await bootstrapMarketData();
+              })();
+            }}
             className="px-3 py-1.5 bg-sky-600 text-white rounded"
           >
             Retry Connection

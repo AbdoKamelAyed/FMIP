@@ -56,6 +56,7 @@ export interface StaticArchiveData {
   macroCbeFx: MacroIndicator[];
   barsByKey: Map<string, NormalizedBar[]>;
   loadedAt: string;
+  liveEgx30Quote?: TradingViewSessionRow | null;
 }
 
 export interface StaticCsvRawBundle {
@@ -86,18 +87,25 @@ const ARCHIVE_FILES: Record<keyof StaticCsvRawBundle, string> = {
   usdEgpMonthly: 'USDEGP.FOREX_1m_213e2bbf.csv',
 };
 
-export function resolveRuntimeAssetBase(): string {
+export function resolveRuntimeAssetBase(
+  pathnameOverride?: string,
+  envBaseOverride?: string,
+): string {
   const envBase =
-    typeof import.meta !== 'undefined' &&
+    envBaseOverride ??
+    (typeof import.meta !== 'undefined' &&
     typeof import.meta.env !== 'undefined' &&
     typeof import.meta.env.BASE_URL === 'string'
       ? import.meta.env.BASE_URL
-      : '/';
+      : '/');
 
-  if (typeof window !== 'undefined') {
-    const p = window.location.pathname;
-    if (p === '/FMIP' || p.startsWith('/FMIP/')) {
-      return '/FMIP/';
+  const p =
+    pathnameOverride ??
+    (typeof window !== 'undefined' ? window.location.pathname : '');
+  if (p) {
+    const fmipMatch = /^\/fmip(\/|$)/i.exec(p);
+    if (fmipMatch) {
+      return `${p.slice(0, 5)}/`;
     }
   }
   return envBase.endsWith('/') ? envBase : `${envBase}/`;
@@ -136,6 +144,24 @@ export function buildStaticArchiveFromRawCsv(raw: StaticCsvRawBundle): StaticArc
   };
 }
 
+async function fetchAssetTextWithRetry(urls: string[]): Promise<string> {
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[i];
+    try {
+      const res = await fetch(url, i > 0 ? { cache: 'no-cache' } : undefined);
+      if (res.ok) {
+        const text = await res.text();
+        if (text && !text.trimStart().startsWith('<!doctype') && !text.trimStart().startsWith('<html')) {
+          return text;
+        }
+      }
+    } catch {
+      // try next fallback URL
+    }
+  }
+  return '';
+}
+
 let cachedArchivePromise: Promise<StaticArchiveData> | null = null;
 
 export async function getStaticArchive(): Promise<StaticArchiveData> {
@@ -145,18 +171,31 @@ export async function getStaticArchive(): Promise<StaticArchiveData> {
       const entries = await Promise.all(
         (Object.entries(ARCHIVE_FILES) as [keyof StaticCsvRawBundle, string][]).map(
           async ([key, fileName]) => {
-            const assetUrl = `${base}assets/aistudio/${fileName}`;
-            const res = await fetch(assetUrl);
-            if (!res.ok) {
-              throw new Error(`Failed to fetch static archive asset: ${assetUrl} (HTTP ${res.status})`);
-            }
-            const text = await res.text();
+            const candidateUrls = Array.from(
+              new Set([
+                `${base}assets/aistudio/${fileName}`,
+                `/FMIP/assets/aistudio/${fileName}`,
+                `./assets/aistudio/${fileName}`,
+              ]),
+            );
+            const text = await fetchAssetTextWithRetry(candidateUrls);
             return [key, text] as const;
           },
         ),
       );
       const bundle = Object.fromEntries(entries) as unknown as StaticCsvRawBundle;
-      return buildStaticArchiveFromRawCsv(bundle);
+      const archive = buildStaticArchiveFromRawCsv(bundle);
+
+      // Emergency fallback if every static CSV asset was unreachable offline
+      if (archive.stocks.length === 0) {
+        const fallbackEgx = INTERNATIONAL_MARKETS.EGX.stocks;
+        archive.stocks.push(...fallbackEgx);
+        for (const st of fallbackEgx) archive.stockMap.set(st.symbol, st);
+      }
+      if (archive.sectors.length === 0) {
+        archive.sectors.push(...INTERNATIONAL_MARKETS.EGX.sectors);
+      }
+      return archive;
     })().catch((err) => {
       cachedArchivePromise = null;
       throw err;
@@ -605,17 +644,36 @@ export function resolveStaticApiEndpoint(
     const decliners = active.filter((s) => s.changePercent < 0).length;
     const unchanged = Math.max(0, archive.stocks.length - advancers - decliners);
     const totalTurnoverEGP = archive.stocks.reduce((a, s) => a + s.dollarVolume, 0);
+    const baseLast = egx30Bars[egx30Bars.length - 1] ?? null;
+    const basePrev = egx30Bars[egx30Bars.length - 2] ?? null;
+    let derivedPrev = basePrev;
+    const liveTvIdx = archive.liveEgx30Quote;
+    if (liveTvIdx && liveTvIdx.close > 0 && baseLast) {
+      const prevClose =
+        Number.isFinite(liveTvIdx.changeAbs) && liveTvIdx.changeAbs !== 0
+          ? Number((liveTvIdx.close - liveTvIdx.changeAbs).toFixed(4))
+          : Math.abs(liveTvIdx.changePercent) > 0
+            ? Number((liveTvIdx.close / (1 + liveTvIdx.changePercent / 100)).toFixed(4))
+            : null;
+      if (prevClose && prevClose > 0) {
+        derivedPrev = {
+          ...(basePrev ?? baseLast),
+          close: prevClose,
+          adjustedClose: prevClose,
+        };
+      }
+    }
 
     const payload: MarketOverviewPayload = {
-      asOfDate: archive.stocks[0]?.date ?? '2026-12-02',
+      asOfDate: archive.stocks[0]?.date ?? '2026-12-06',
       usdEgpRate: usdEgpMacro,
       totalStocks: archive.stocks.length,
       advancers,
       decliners,
       unchanged,
       totalTurnoverEGP,
-      egx30Latest: egx30Bars[egx30Bars.length - 1] ?? null,
-      egx30Prev: egx30Bars[egx30Bars.length - 2] ?? null,
+      egx30Latest: baseLast,
+      egx30Prev: derivedPrev,
       shariahLatest: shariahBars[shariahBars.length - 1] ?? null,
       topGainers: [...active].sort((a, b) => b.changePercent - a.changePercent).slice(0, 8),
       topLosers: [...active].sort((a, b) => a.changePercent - b.changePercent).slice(0, 8),
@@ -681,21 +739,24 @@ export function resolveStaticApiEndpoint(
       const egx30Bars = archive.barsByKey.get('EGX30.INDX:1d') ?? [];
       const lastBar = egx30Bars[egx30Bars.length - 1];
       const prevBar = egx30Bars[egx30Bars.length - 2];
+      const liveTvIdx = archive.liveEgx30Quote;
       const idxPct =
-        lastBar && prevBar && prevBar.close > 0
-          ? Number((((lastBar.close - prevBar.close) / prevBar.close) * 100).toFixed(2))
-          : profile.mainIndexChangePct;
+        liveTvIdx && Number.isFinite(liveTvIdx.changePercent)
+          ? Number(liveTvIdx.changePercent.toFixed(2))
+          : lastBar && prevBar && prevBar.close > 0
+            ? Number((((lastBar.close - prevBar.close) / prevBar.close) * 100).toFixed(2))
+            : profile.mainIndexChangePct;
       const active = archive.stocks.filter((s) => s.volume > 0);
       const advancers = active.filter((s) => s.changePercent > 0).length;
       const decliners = active.filter((s) => s.changePercent < 0).length;
       const snap: RegionalMarketSnapshot = {
         region: 'EGX',
-        asOfDate: archive.stocks[0]?.date ?? '2026-12-02',
+        asOfDate: archive.stocks[0]?.date ?? '2026-12-06',
         fetchedAt: new Date().toISOString(),
-        feedStatus: 'CACHED_FALLBACK',
+        feedStatus: liveTvIdx ? 'LIVE' : 'CACHED_FALLBACK',
         mainIndexSymbol: 'EGX30.INDX',
         mainIndexName: 'EGX 30 Index',
-        mainIndexClose: lastBar?.close ?? profile.mainIndexClose,
+        mainIndexClose: liveTvIdx?.close ?? lastBar?.close ?? profile.mainIndexClose,
         mainIndexChangePct: idxPct,
         currencyCode: 'EGP',
         rateToUsd: usdEgpMacro,
@@ -1297,6 +1358,7 @@ export async function hydrateStaticArchiveLive(archive: StaticArchiveData): Prom
         const ij = (await idxRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
         const idxRow = ij.data?.[0] ? mapScannerTupleToTvRow(ij.data[0]) : null;
         if (idxRow && idxRow.close > 0) {
+          archive.liveEgx30Quote = idxRow;
           for (const tf of ['1d', '1w', '1m'] as const) {
             const key = `EGX30.INDX:${tf}`;
             const curBars = archive.barsByKey.get(key);
