@@ -37,6 +37,9 @@ import {
   parseRssItems,
   SECTOR_ARABIC_NAMES,
 } from '../src/engines/newsParser.ts';
+import {
+  REGIONAL_UNIVERSAL_RSS_FEEDS,
+} from '../src/engines/liveNewsSources.ts';
 import { REGIONAL_VERIFIED_SOURCES } from '../src/data/newsSourcesData.ts';
 import type { Egx0FeedManager } from './egx0FeedManager.ts';
 
@@ -452,12 +455,12 @@ export class ProviderManager {
     const { data } = await this.fetchWithCacheAndDedupe<NewsArticle[]>(
       'gdelt-doc',
       cacheKey,
-      1000 * 60 * 15, // 15 min cache
+      1000 * 90, // 90s cache so live polling stays responsive without tripping 5s upstream limiter
       async () => {
         const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(
           cleanQuery,
         )}&mode=ArtList&maxrecords=24&sort=DateDesc&format=json`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
+        const res = await fetch(url, { signal: AbortSignal.timeout(8500) });
         if (!res.ok) throw new Error(`GDELT HTTP ${res.status}`);
         const json = (await res.json()) as {
           articles?: {
@@ -524,6 +527,7 @@ export class ProviderManager {
       limit?: number;
       timeoutMs?: number;
       preserveSourceDomain?: string;
+      categoryOverride?: 'government' | 'local' | 'global';
     },
   ): Promise<NewsArticle[]> {
     const r = await fetch(url, {
@@ -543,7 +547,7 @@ export class ProviderManager {
           title: it.title,
           url: it.link,
           sourceDomain: resolvedDomain,
-          sourceCategory: categorizeNewsSource(resolvedDomain, opts.dataSource),
+          sourceCategory: opts.categoryOverride ?? categorizeNewsSource(resolvedDomain, opts.dataSource),
           publishedAt: formatPublishedDate(it.pubDate),
           language: opts.language,
           tone: cls.tone,
@@ -562,9 +566,11 @@ export class ProviderManager {
     query: string,
     stocks: StockSnapshot[],
     egx0Manager?: Egx0FeedManager,
+    opts: { forceLive?: boolean } = {},
   ): Promise<{
     articles: NewsArticle[];
     activeSources: string[];
+    liveFeedCount: number;
     gdeltReachable: boolean;
   }> {
     const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.EGX;
@@ -577,19 +583,39 @@ export class ProviderManager {
           rawQuery.toLowerCase() === 'egypt economy or egx'));
 
     const cacheKey = `news:agg:${region}:${rawQuery.toLowerCase()}`;
+    const cacheTtlMs = opts.forceLive ? 12_000 : 45_000;
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{
         articles: NewsArticle[];
         activeSources: string[];
+        liveFeedCount: number;
         gdeltReachable: boolean;
       }>(
         'gdelt-doc',
         cacheKey,
-        1000 * 60 * 5,
+        cacheTtlMs,
         async () => {
           const hasArabic = /[\u0600-\u06FF]/.test(rawQuery);
           const feedJobs: { label: string; promise: Promise<NewsArticle[]> }[] = [];
+
+          // Attach all verified direct RSS feeds configured for this market region
+          for (const spec of REGIONAL_UNIVERSAL_RSS_FEEDS[region] ?? []) {
+            feedJobs.push({
+              label: spec.label,
+              promise: this.fetchRssNewsFeed(spec.url, {
+                idPrefix: spec.idPrefix,
+                defaultDomain: spec.defaultDomain,
+                dataSource: spec.dataSource,
+                language: spec.language,
+                region,
+                stocks: regionStocks,
+                limit: spec.limit ?? 15,
+                preserveSourceDomain: spec.preserveSourceDomain,
+                categoryOverride: spec.categoryOverride,
+              }),
+            });
+          }
 
           if (region === 'EGX') {
             const enSearchQuery = isDefaultQuery
@@ -603,12 +629,6 @@ export class ProviderManager {
                 ? '"البورصة المصرية" OR "EGX30" OR "البنك التجاري الدولي"'
                 : `${rawQuery} البورصة المصرية`;
 
-            const yahooTickers = new Set([
-              'COMI.CA', 'TMGH.CA', 'ABUK.CA', 'ETEL.CA', 'HRHO.CA', 'ORAS.CA', 'FWRY.CA', 'SWDY.CA',
-            ]);
-            const queriedCode = rawQuery.trim().replace(/\.EGX$/i, '').toUpperCase();
-            if (/^[A-Z0-9]{3,6}$/.test(queriedCode)) yahooTickers.add(`${queriedCode}.CA`);
-
             if (egx0Manager) {
               feedJobs.push({ label: 'EGX0 RSS', promise: egx0Manager.getFeedArticles(regionStocks) });
             }
@@ -616,57 +636,53 @@ export class ProviderManager {
               label: 'Google News (EGX EN)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enSearchQuery)}&hl=en-US&gl=EG&ceid=EG:en`,
-                { idPrefix: 'gn-egx-en', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+                { idPrefix: 'gn-egx-en', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX EN)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
             feedJobs.push({
               label: 'Google News (EGX AR)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(arSearchQuery)}&hl=ar&gl=EG&ceid=EG:ar`,
-                { idPrefix: 'gn-egx-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
+                { idPrefix: 'gn-egx-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX AR)', language: 'Arabic', region, stocks: regionStocks, limit: 20 },
               ),
             });
             feedJobs.push({
-              label: 'Daily News Egypt',
+              label: 'Al-Borsa & Al-Mal & Amwal',
               promise: this.fetchRssNewsFeed(
-                'https://www.dailynewsegypt.com/category/business/feed/',
-                { idPrefix: 'dne', defaultDomain: 'dailynewsegypt.com', dataSource: 'Daily News Egypt Business RSS', language: 'English', region, stocks: regionStocks, limit: 15, preserveSourceDomain: 'dailynewsegypt.com' },
+                `https://news.google.com/rss/search?q=${encodeURIComponent('site:alborsaanews.com OR site:almalnews.com OR site:amwalalghad.com')}&hl=ar&gl=EG&ceid=EG:ar`,
+                { idPrefix: 'gn-egx-borsa', defaultDomain: 'alborsaanews.com', dataSource: 'Egyptian Financial Press Wire', language: 'Arabic', region, stocks: regionStocks, limit: 20, categoryOverride: 'local' },
               ),
             });
             feedJobs.push({
-              label: 'Yahoo Finance (.CA)',
+              label: 'Enterprise & Mubasher EGX',
               promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-egx', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (.CA) RSS', language: 'English', region, stocks: regionStocks, limit: 15, preserveSourceDomain: 'finance.yahoo.com' },
+                `https://news.google.com/rss/search?q=${encodeURIComponent('site:enterprise.press OR site:mubasher.info Egypt OR site:dailynewsegypt.com')}&hl=en-US&gl=EG&ceid=EG:en`,
+                { idPrefix: 'gn-egx-ent', defaultDomain: 'enterprise.press', dataSource: 'Enterprise & Mubasher EGX Wire', language: 'English', region, stocks: regionStocks, limit: 18, categoryOverride: 'local' },
+              ),
+            });
+            feedJobs.push({
+              label: 'CBE & FRA Regulatory Wire',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent('"Central Bank of Egypt" OR "البنك المركزي المصري" OR "الرقابة المالية"')}&hl=ar&gl=EG&ceid=EG:ar`,
+                { idPrefix: 'gn-egx-reg', defaultDomain: 'cbe.org.eg', dataSource: 'CBE & FRA Regulatory Wire', language: 'Arabic', region, stocks: regionStocks, limit: 15, categoryOverride: 'government' },
               ),
             });
           } else if (region === 'US') {
             const enQuery = isDefaultQuery
               ? '("Wall Street" OR "S&P 500" OR Nasdaq OR "Federal Reserve" OR Nvidia OR Apple)'
               : `${rawQuery} (NYSE OR Nasdaq OR "Wall Street" OR US stock)`;
-            const yahooTickers = new Set(['AAPL', 'MSFT', 'NVDA', 'AMZN', 'GOOGL', 'META', 'TSLA', 'JPM', 'SPY']);
-            const code = rawQuery.trim().replace(/\.US$/i, '').toUpperCase();
-            if (/^[A-Z]{1,5}$/.test(code)) yahooTickers.add(code);
-
             feedJobs.push({
-              label: 'CNBC Markets',
-              promise: this.fetchRssNewsFeed(
-                'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664',
-                { idPrefix: 'cnbc-us', defaultDomain: 'cnbc.com', dataSource: 'CNBC Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'cnbc.com' },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (US)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-us', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (US) RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'finance.yahoo.com' },
-              ),
-            });
-            feedJobs.push({
-              label: 'Google News (US)',
+              label: 'Google News (US Wall St)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=US&ceid=US:en`,
-                { idPrefix: 'gn-us', defaultDomain: 'news.google.com', dataSource: 'Google News (US Markets)', language: 'English', region, stocks: regionStocks, limit: 30 },
+                { idPrefix: 'gn-us', defaultDomain: 'news.google.com', dataSource: 'Google News (US Markets)', language: 'English', region, stocks: regionStocks, limit: 25 },
+              ),
+            });
+            feedJobs.push({
+              label: 'Bloomberg / Reuters / WSJ Wire',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent('(site:bloomberg.com OR site:reuters.com OR site:barrons.com) Wall Street stocks')}&hl=en-US&gl=US&ceid=US:en`,
+                { idPrefix: 'gn-us-global', defaultDomain: 'reuters.com', dataSource: 'Bloomberg & Reuters Global Wire', language: 'English', region, stocks: regionStocks, limit: 18, categoryOverride: 'global' },
               ),
             });
           } else if (region === 'SA') {
@@ -681,29 +697,18 @@ export class ProviderManager {
                 ? '"تداول السعودية" OR أرامكو OR "الراجحي" OR "سوق الأسهم السعودي"'
                 : `${rawQuery} تداول السعودية`;
 
-            const yahooTickers = new Set(['2222.SR', '1120.SR', '1180.SR', '2010.SR', '7010.SR', '1211.SR']);
-            const code = rawQuery.trim().replace(/\.SR$/i, '');
-            if (/^\d{4}$/.test(code)) yahooTickers.add(`${code}.SR`);
-
             feedJobs.push({
               label: 'Google News (SA EN)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=SA&ceid=SA:en`,
-                { idPrefix: 'gn-sa-en', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+                { idPrefix: 'gn-sa-en', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi EN)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
             feedJobs.push({
               label: 'Google News (SA AR)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(arQuery)}&hl=ar&gl=SA&ceid=SA:ar`,
-                { idPrefix: 'gn-sa-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.SR)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(Array.from(yahooTickers).join(','))}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-sa', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (Tadawul .SR)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-sa-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (Saudi AR)', language: 'Arabic', region, stocks: regionStocks, limit: 20 },
               ),
             });
           } else if (region === 'UAE') {
@@ -722,21 +727,14 @@ export class ProviderManager {
               label: 'Google News (UAE EN)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=AE&ceid=AE:en`,
-                { idPrefix: 'gn-ae-en', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE EN)', language: 'English', region, stocks: regionStocks, limit: 30 },
+                { idPrefix: 'gn-ae-en', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE EN)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
             feedJobs.push({
               label: 'Google News (UAE AR)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(arQuery)}&hl=ar&gl=AE&ceid=AE:ar`,
-                { idPrefix: 'gn-ae-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.AE)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('EMAAR.AE,DIB.AE,FAB.AE,ADNOCDIST.AE,ALDAR.AE')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-ae', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (UAE .AE)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-ae-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (UAE AR)', language: 'Arabic', region, stocks: regionStocks, limit: 20 },
               ),
             });
           } else if (region === 'CN') {
@@ -745,24 +743,10 @@ export class ProviderManager {
               : `(${rawQuery}) AND (China OR Shanghai OR Shenzhen OR PBOC)`;
 
             feedJobs.push({
-              label: 'SCMP Business',
-              promise: this.fetchRssNewsFeed(
-                'https://www.scmp.com/rss/92/feed',
-                { idPrefix: 'scmp-cn', defaultDomain: 'scmp.com', dataSource: 'SCMP Business RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'scmp.com' },
-              ),
-            });
-            feedJobs.push({
               label: 'Google News (China)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=US&ceid=US:en`,
-                { idPrefix: 'gn-cn', defaultDomain: 'news.google.com', dataSource: 'Google News (China Markets)', language: 'English', region, stocks: regionStocks, limit: 30 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (China)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('600519.SS,300750.SZ,601398.SS,002594.SZ,FXI')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-cn', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (China)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-cn', defaultDomain: 'news.google.com', dataSource: 'Google News (China Markets)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
           } else if (region === 'HK') {
@@ -771,24 +755,10 @@ export class ProviderManager {
               : `(${rawQuery}) AND ("Hong Kong" OR HKEX OR "Hang Seng")`;
 
             feedJobs.push({
-              label: 'SCMP HKEX & Markets',
-              promise: this.fetchRssNewsFeed(
-                'https://www.scmp.com/rss/92/feed',
-                { idPrefix: 'scmp-hk', defaultDomain: 'scmp.com', dataSource: 'SCMP Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'scmp.com' },
-              ),
-            });
-            feedJobs.push({
               label: 'Google News (Hong Kong)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-HK&gl=HK&ceid=HK:en`,
-                { idPrefix: 'gn-hk', defaultDomain: 'news.google.com', dataSource: 'Google News (Hong Kong HKEX)', language: 'English', region, stocks: regionStocks, limit: 30 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.HK)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('0700.HK,9988.HK,1211.HK,3690.HK,0005.HK,1299.HK')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-hk', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (HKEX .HK)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-hk', defaultDomain: 'news.google.com', dataSource: 'Google News (Hong Kong HKEX)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
           } else if (region === 'JP') {
@@ -800,21 +770,7 @@ export class ProviderManager {
               label: 'Google News (Tokyo / JP)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-US&gl=JP&ceid=JP:en`,
-                { idPrefix: 'gn-jp', defaultDomain: 'news.google.com', dataSource: 'Google News (Tokyo TSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.T Tokyo)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('7203.T,6758.T,9984.T,8035.T,8306.T,^N225')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-jp', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (Tokyo .T)', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'finance.yahoo.com' },
-              ),
-            });
-            feedJobs.push({
-              label: 'Japan Times Business',
-              promise: this.fetchRssNewsFeed(
-                'https://www.japantimes.co.jp/feed/',
-                { idPrefix: 'jt-jp', defaultDomain: 'japantimes.co.jp', dataSource: 'Japan Times RSS', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'japantimes.co.jp' },
+                { idPrefix: 'gn-jp', defaultDomain: 'news.google.com', dataSource: 'Google News (Tokyo TSE)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
           } else if (region === 'IN') {
@@ -823,24 +779,10 @@ export class ProviderManager {
               : `(${rawQuery}) AND (India OR Nifty OR Sensex OR NSE OR RBI)`;
 
             feedJobs.push({
-              label: 'Economic Times Markets',
-              promise: this.fetchRssNewsFeed(
-                'https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms',
-                { idPrefix: 'et-in', defaultDomain: 'economictimes.indiatimes.com', dataSource: 'Economic Times Markets RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'economictimes.indiatimes.com' },
-              ),
-            });
-            feedJobs.push({
               label: 'Google News (India)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-IN&gl=IN&ceid=IN:en`,
-                { idPrefix: 'gn-in', defaultDomain: 'news.google.com', dataSource: 'Google News (India NSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.NS)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('RELIANCE.NS,TCS.NS,HDFCBANK.NS,INFY.NS,ICICIBANK.NS,SBIN.NS')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-in', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (NSE .NS)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-in', defaultDomain: 'news.google.com', dataSource: 'Google News (India NSE)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
           } else if (region === 'UK') {
@@ -849,24 +791,10 @@ export class ProviderManager {
               : `(${rawQuery}) AND (London OR LSE OR "FTSE 100" OR UK)`;
 
             feedJobs.push({
-              label: 'BBC Business RSS',
-              promise: this.fetchRssNewsFeed(
-                'https://feeds.bbci.co.uk/news/business/rss.xml',
-                { idPrefix: 'bbc-uk', defaultDomain: 'bbc.co.uk', dataSource: 'BBC Business RSS', language: 'English', region, stocks: regionStocks, limit: 25, preserveSourceDomain: 'bbc.co.uk' },
-              ),
-            });
-            feedJobs.push({
               label: 'Google News (UK LSE)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(enQuery)}&hl=en-GB&gl=GB&ceid=GB:en`,
-                { idPrefix: 'gn-uk', defaultDomain: 'news.google.com', dataSource: 'Google News (London LSE)', language: 'English', region, stocks: regionStocks, limit: 30 },
-              ),
-            });
-            feedJobs.push({
-              label: 'Yahoo Finance (.L)',
-              promise: this.fetchRssNewsFeed(
-                `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent('AZN.L,SHEL.L,HSBA.L,BP.L,ULVR.L,RIO.L')}&region=US&lang=en-US`,
-                { idPrefix: 'yhoo-uk', defaultDomain: 'finance.yahoo.com', dataSource: 'Yahoo Finance (LSE .L)', language: 'English', region, stocks: regionStocks, limit: 20, preserveSourceDomain: 'finance.yahoo.com' },
+                { idPrefix: 'gn-uk', defaultDomain: 'news.google.com', dataSource: 'Google News (London LSE)', language: 'English', region, stocks: regionStocks, limit: 25 },
               ),
             });
           }
@@ -921,6 +849,7 @@ export class ProviderManager {
           return {
             articles: finalArticles,
             activeSources: mergedSources,
+            liveFeedCount: activeSources.length,
             gdeltReachable,
           };
         },
@@ -930,16 +859,16 @@ export class ProviderManager {
       if (data.articles.length === 0) {
         const cachedRegion = this.lastGoodNewsByRegion.get(region);
         if (cachedRegion) {
-          return { ...cachedRegion, gdeltReachable: data.gdeltReachable };
+          return { ...cachedRegion, liveFeedCount: cachedRegion.activeSources.length, gdeltReachable: data.gdeltReachable };
         }
       }
       return data;
     } catch {
       const cachedRegion = this.lastGoodNewsByRegion.get(region);
       if (cachedRegion) {
-        return { ...cachedRegion, gdeltReachable: false };
+        return { ...cachedRegion, liveFeedCount: cachedRegion.activeSources.length, gdeltReachable: false };
       }
-      return { articles: [], activeSources: [], gdeltReachable: false };
+      return { articles: [], activeSources: [], liveFeedCount: 0, gdeltReachable: false };
     }
   }
 
@@ -950,6 +879,7 @@ export class ProviderManager {
   ): Promise<{
     articles: NewsArticle[];
     activeSources: string[];
+    liveFeedCount: number;
     gdeltReachable: boolean;
   }> {
     return this.fetchAggregatedRegionNews('EGX', query, stocks, egx0Manager);

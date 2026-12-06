@@ -1259,10 +1259,12 @@ async function startServer() {
       : 'EGX';
     const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.EGX;
     const q = String(req.query.q ?? '').trim() || profile.newsQuery;
+    const forceLive = String(req.query.live ?? '') === '1';
     const regionStocks = region === 'EGX' ? archive.stocks : profile.stocks;
 
     let articles: NewsArticle[] = [];
     let activeSources: string[] = [];
+    let liveFeedCount = 0;
     let feedStatus: 'LIVE' | 'UNAVAILABLE' = 'LIVE';
     let statusMessage = '';
     try {
@@ -1271,15 +1273,17 @@ async function startServer() {
         q,
         regionStocks,
         egx0Manager,
+        { forceLive },
       );
       articles = agg.articles;
       activeSources = agg.activeSources;
+      liveFeedCount = agg.liveFeedCount;
       if (articles.length === 0) {
         feedStatus = 'UNAVAILABLE';
         statusMessage =
           `No live ${profile.countryName} news articles returned right now. Check query or external feed connectivity.`;
-      } else if (!agg.gdeltReachable) {
-        statusMessage = `Live ${region} RSS feeds active (${activeSources.join(' · ')}).`;
+      } else {
+        statusMessage = `Live ${region} feeds active (${liveFeedCount} live wires: ${activeSources.slice(0, 4).join(' · ')}).`;
       }
     } catch (err) {
       feedStatus = 'UNAVAILABLE';
@@ -1292,11 +1296,13 @@ async function startServer() {
       region,
       articles,
       activeSources,
+      liveFeedCount,
+      fetchedAt: new Date().toISOString(),
       feedStatus,
       statusMessage,
       source:
         activeSources.length > 0
-          ? activeSources.join(' · ')
+          ? activeSources.slice(0, 6).join(' · ')
           : `${region} Live News Feeds`,
     });
   });

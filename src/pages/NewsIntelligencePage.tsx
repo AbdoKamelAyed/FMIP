@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -111,6 +111,8 @@ export const NewsIntelligencePage: React.FC = () => {
     setMarketRegion,
     news,
     newsSources,
+    newsLiveCount,
+    newsLastUpdated,
     newsStatus,
     newsMessage,
     newsRegion,
@@ -131,8 +133,18 @@ export const NewsIntelligencePage: React.FC = () => {
   const [summarizerOpen, setSummarizerOpen] = useState(false);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
-  const [countdown, setCountdown] = useState(1);
+  const [countdown, setCountdown] = useState(5);
   const [audioChimeEnabled, setAudioChimeEnabled] = useState(true);
+
+  const pollInFlightRef = useRef(false);
+  const latestQueryRef = useRef(query);
+  const latestRegionRef = useRef(marketRegion);
+  const prevTopHeadlineRef = useRef<string | null>(null);
+  const audioEnabledRef = useRef(audioChimeEnabled);
+
+  latestQueryRef.current = query;
+  latestRegionRef.current = marketRegion;
+  audioEnabledRef.current = audioChimeEnabled;
 
   // Sync default search query on region switch
   useEffect(() => {
@@ -140,19 +152,38 @@ export const NewsIntelligencePage: React.FC = () => {
     setQuery(defaultQ);
     setSentimentFilter('ALL');
     setSourceCategoryFilter('ALL');
+    prevTopHeadlineRef.current = null;
     if (newsRegion !== marketRegion || (news.length === 0 && newsStatus === null)) {
-      void refreshNews(defaultQ, marketRegion);
+      void refreshNews(defaultQ, marketRegion, { live: true });
     }
   }, [marketRegion, newsRegion, news.length, newsStatus, refreshNews]);
 
-  // Second-by-second countdown and live telemetry trigger
+  // Chime gently when a newer top headline arrives after initial load
+  useEffect(() => {
+    const topId = news[0]?.title ?? null;
+    if (!topId) return;
+    if (prevTopHeadlineRef.current && prevTopHeadlineRef.current !== topId && audioEnabledRef.current) {
+      playNotificationSound();
+    }
+    prevTopHeadlineRef.current = topId;
+  }, [news]);
+
+  // Second-by-second countdown that triggers real non-blocking live polls every 5s
   useEffect(() => {
     if (!autoRefreshEnabled) return;
 
     const timer = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
-          // In second-by-second live feed mode, silently poll updates without locking UI
+          if (!pollInFlightRef.current) {
+            pollInFlightRef.current = true;
+            void refreshNews(latestQueryRef.current, latestRegionRef.current, {
+              silent: true,
+              live: true,
+            }).finally(() => {
+              pollInFlightRef.current = false;
+            });
+          }
           return 5;
         }
         return prev - 1;
@@ -160,13 +191,14 @@ export const NewsIntelligencePage: React.FC = () => {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [autoRefreshEnabled]);
+  }, [autoRefreshEnabled, refreshNews]);
 
   const runFetch = (nextQuery: string) => {
     if (audioChimeEnabled) {
       playNotificationSound();
     }
-    void refreshNews(nextQuery, marketRegion);
+    setCountdown(5);
+    void refreshNews(nextQuery, marketRegion, { live: true });
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -363,7 +395,7 @@ export const NewsIntelligencePage: React.FC = () => {
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${autoRefreshEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-              <span>{autoRefreshEnabled ? `1s Poll` : 'Paused'}</span>
+              <span>{autoRefreshEnabled ? `Live Poll (${countdown}s)` : 'Paused'}</span>
             </button>
           </div>
         </div>
@@ -480,9 +512,32 @@ export const NewsIntelligencePage: React.FC = () => {
             </div>
             <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
               <Rss className="w-3.5 h-3.5 text-sky-400" />
-              <span>30+ Active Sources Registry</span>
+              <span>
+                {newsLiveCount > 0
+                  ? `${newsLiveCount} Live Wires Active`
+                  : `${verifiedSources.length} Registered Feeds`}
+                {newsLastUpdated ? ` · ${new Date(newsLastUpdated).toLocaleTimeString()}` : ''}
+              </span>
             </div>
           </div>
+
+          {newsMessage && (
+            <div className="px-4 py-2 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="truncate">{newsMessage}</span>
+              {newsSources.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {newsSources.slice(0, Math.max(3, Math.min(6, newsLiveCount || 4))).map((src) => (
+                    <span
+                      key={src}
+                      className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/20 font-mono text-[10px]"
+                    >
+                      {src}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Timeline Feed Container */}
           <div className="p-4 overflow-y-auto max-h-[720px] space-y-4">

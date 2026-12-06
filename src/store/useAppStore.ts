@@ -89,6 +89,8 @@ interface AppState {
   usdEgpHistory: { date: string; close: number }[];
   news: NewsArticle[];
   newsSources: string[];
+  newsLiveCount: number;
+  newsLastUpdated: string | null;
   newsStatus: 'LIVE' | 'UNAVAILABLE' | null;
   newsMessage: string;
   newsRegion: MarketRegion | null;
@@ -107,7 +109,11 @@ interface AppState {
   setSidebarOpen: (open: boolean) => void;
   setMarketRegion: (region: MarketRegion) => void;
   bootstrapMarketData: () => Promise<void>;
-  refreshNews: (q?: string, region?: MarketRegion) => Promise<void>;
+  refreshNews: (
+    q?: string,
+    region?: MarketRegion,
+    opts?: { silent?: boolean; live?: boolean },
+  ) => Promise<void>;
   refreshProviders: () => Promise<void>;
   pushLiveEvents: (ev: DetectedEvent[]) => void;
   applyLiveTicks: (frame: LiveTickFrame) => void;
@@ -144,6 +150,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   usdEgpHistory: [],
   news: [],
   newsSources: [],
+  newsLiveCount: 0,
+  newsLastUpdated: null,
   newsStatus: null,
   newsMessage: '',
   newsRegion: null,
@@ -407,24 +415,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  refreshNews: async (q?: string, regionOverride?: MarketRegion) => {
+  refreshNews: async (
+    q?: string,
+    regionOverride?: MarketRegion,
+    opts: { silent?: boolean; live?: boolean } = {},
+  ) => {
     const targetRegion = regionOverride ?? get().marketRegion;
     const defaultQuery = INTERNATIONAL_MARKETS[targetRegion]?.newsQuery ?? 'Egypt economy OR EGX';
     const effectiveQuery = q?.trim() || defaultQuery;
-    set({ newsLoading: true });
+    const silent = Boolean(opts.silent);
+    const liveParam = opts.live !== false ? '&live=1' : '';
+
+    if (!silent) {
+      set({ newsLoading: true });
+    }
     try {
-      const url = `/api/news?region=${encodeURIComponent(targetRegion)}&q=${encodeURIComponent(effectiveQuery)}`;
+      const url = `/api/news?region=${encodeURIComponent(targetRegion)}&q=${encodeURIComponent(effectiveQuery)}${liveParam}`;
       const json = await apiFetchJson<{
         region?: MarketRegion;
         articles: NewsArticle[];
         activeSources?: string[];
+        liveFeedCount?: number;
+        fetchedAt?: string;
         feedStatus: 'LIVE' | 'UNAVAILABLE';
         statusMessage: string;
       }>(url);
       if (get().marketRegion !== targetRegion) return;
+
+      const incoming = json.articles ?? [];
+      if (silent && incoming.length === 0 && get().news.length > 0) {
+        set({
+          newsLastUpdated: json.fetchedAt ?? new Date().toISOString(),
+        });
+        return;
+      }
+
       set({
-        news: json.articles ?? [],
+        news: incoming,
         newsSources: json.activeSources ?? [],
+        newsLiveCount: json.liveFeedCount ?? (json.activeSources?.length ?? 0),
+        newsLastUpdated: json.fetchedAt ?? new Date().toISOString(),
         newsStatus: json.feedStatus,
         newsMessage: json.statusMessage ?? '',
         newsRegion: json.region ?? targetRegion,
@@ -432,9 +462,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } catch (err) {
       if (get().marketRegion !== targetRegion) return;
+      if (silent && get().news.length > 0) {
+        return;
+      }
       set({
         news: [],
         newsSources: [],
+        newsLiveCount: 0,
+        newsLastUpdated: new Date().toISOString(),
         newsStatus: 'UNAVAILABLE',
         newsMessage: err instanceof Error ? err.message : 'Unable to reach news feed',
         newsRegion: targetRegion,

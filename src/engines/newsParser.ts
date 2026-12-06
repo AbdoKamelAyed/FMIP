@@ -27,21 +27,22 @@ const HTML_ENTITIES: Record<string, string> = {
 
 export function decodeHtmlEntities(input: string): string {
   if (!input) return '';
-  return input
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&#(\d+);/g, (_m, dec) => {
-      const code = Number(dec);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    })
-    .replace(
-      /&(?:amp|lt|gt|quot|#39|apos|nbsp|ndash|mdash|rsquo|lsquo|rdquo|ldquo);/g,
-      (entity) => HTML_ENTITIES[entity] ?? entity,
-    )
-    .trim();
+  const decodeOnce = (str: string) =>
+    str
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = Number(dec);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(
+        /&(?:amp|lt|gt|quot|#39|apos|nbsp|ndash|mdash|rsquo|lsquo|rdquo|ldquo);/g,
+        (entity) => HTML_ENTITIES[entity] ?? entity,
+      );
+  return decodeOnce(decodeOnce(input)).replace(/\u00A0/g, ' ').trim();
 }
 
 export function stripHtmlTags(html: string): string {

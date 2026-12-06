@@ -15,6 +15,11 @@ import {
   upsertLiveSessionBar,
 } from '../engines/barMerger.ts';
 import { enrichStocksWithFundamentals } from '../engines/fundamentalEnrichment.ts';
+import {
+  fetchBrowserLiveNews,
+  fetchBrowserWorldBankMacro,
+} from '../engines/liveNewsSources.ts';
+import { REGIONAL_VERIFIED_SOURCES } from '../data/newsSourcesData.ts';
 import { INITIAL_ANALYST_CALLS, scoreAnalystCalls } from '../engines/recommendationScorer.ts';
 import {
   aggregateDailyBars,
@@ -1399,6 +1404,58 @@ export async function resolveStaticApiEndpointLive(
   rawUrl: string,
   method = 'GET',
 ): Promise<{ status: number; data: unknown }> {
+  const url = new URL(rawUrl, 'https://fmip.local');
+  const pathname = url.pathname;
+  const search = url.searchParams;
+
+  if (pathname === '/api/news') {
+    const rawRegion = String(search.get('region') ?? 'EGX').toUpperCase();
+    const validRegions: MarketRegion[] = ['EGX', 'US', 'SA', 'UAE', 'CN', 'HK', 'JP', 'IN', 'UK'];
+    const region: MarketRegion = validRegions.includes(rawRegion as MarketRegion)
+      ? (rawRegion as MarketRegion)
+      : 'EGX';
+    const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.EGX;
+    const q = String(search.get('q') ?? '').trim() || profile.newsQuery;
+    const force = String(search.get('live') ?? '') === '1';
+    const regionStocks = region === 'EGX' ? archive.stocks : profile.stocks;
+    const verifiedNames = (REGIONAL_VERIFIED_SOURCES[region] ?? []).map((s) => s.name);
+
+    const liveRes = await fetchBrowserLiveNews(
+      region,
+      q,
+      profile.newsQuery,
+      regionStocks,
+      verifiedNames,
+      { force },
+    );
+    return {
+      status: 200,
+      data: {
+        ...liveRes,
+        source:
+          liveRes.activeSources.length > 0
+            ? liveRes.activeSources.slice(0, 6).join(' · ')
+            : `${region} Live News Feeds`,
+      },
+    };
+  }
+
+  if (pathname === '/api/macro') {
+    const [worldBank] = await Promise.all([
+      fetchBrowserWorldBankMacro().catch(() => [] as MacroIndicator[]),
+    ]);
+    const usdEgpSeries = archive.barsByKey.get('USDEGP.FOREX:1m') ?? [];
+    return {
+      status: 200,
+      data: {
+        cbeAndFx: archive.macroCbeFx,
+        worldBank,
+        worldBankStatus: worldBank.length > 0 ? 'LIVE' : 'UNAVAILABLE',
+        usdEgpHistory: usdEgpSeries.slice(-120),
+      },
+    };
+  }
+
   await hydrateStaticArchiveLive(archive);
   return resolveStaticApiEndpoint(archive, rawUrl, method);
 }
