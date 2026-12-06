@@ -97,7 +97,7 @@ jobs:
   deploy-pages:
     name: Deploy Static Frontend Preview (GitHub Pages)
     needs: ci
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && vars.ENABLE_GH_PAGES == 'true'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
