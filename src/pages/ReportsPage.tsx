@@ -6,6 +6,7 @@ import { analyzePortfolioAndRisk } from '../engines/portfolioRisk.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { downloadTextFile } from '../utils/formatters.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { DailySessionReportPayload } from '../shared/types.ts';
 
 type ReportType =
@@ -27,9 +28,8 @@ export const ReportsPage: React.FC = () => {
   const [sessionReport, setSessionReport] = useState<DailySessionReportPayload | null>(null);
 
   useEffect(() => {
-    fetch('/api/market/session-report')
-      .then((r) => r.json())
-      .then((json: DailySessionReportPayload) => setSessionReport(json))
+    apiFetchJson<DailySessionReportPayload>('/api/market/session-report')
+      .then((json) => setSessionReport(json))
       .catch(() => {});
   }, []);
 

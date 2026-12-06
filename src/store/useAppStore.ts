@@ -18,6 +18,7 @@ import type {
 } from '../shared/types.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { detectMarketEvents } from '../engines/eventDetection.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 
 function buildOverviewFromRegionalSnapshot(
   snap: RegionalMarketSnapshot,
@@ -202,9 +203,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       void get().refreshNews(egxQuery, 'EGX');
 
-      fetch('/api/market/region/EGX?limit=400')
-        .then((r) => (r.ok ? r.json() : null))
-        .then((egxSnap: RegionalMarketSnapshot | null) => {
+      apiFetchJson<RegionalMarketSnapshot>('/api/market/region/EGX?limit=400')
+        .then((egxSnap) => {
           if (!egxSnap || get().marketRegion !== 'EGX') return;
           const existing = get().baseEgxStocks.length > 0 ? get().baseEgxStocks : get().stocks;
           const bySym = new Map(existing.map((s) => [s.symbol, s]));
@@ -302,9 +302,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     void get().refreshNews(market.newsQuery, region);
 
     // Fetch live real-time TradingView + Yahoo snapshot for the region
-    fetch(`/api/market/region/${encodeURIComponent(region)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((liveSnap: RegionalMarketSnapshot | null) => {
+    apiFetchJson<RegionalMarketSnapshot>(`/api/market/region/${encodeURIComponent(region)}`)
+      .then((liveSnap) => {
         if (!liveSnap || get().marketRegion !== region) return;
         const liveOv = buildOverviewFromRegionalSnapshot(
           liveSnap,
@@ -334,21 +333,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrapMarketData: async () => {
     set({ loading: true, error: null });
     try {
-      const [ovRes, stRes, divRes, provRes] = await Promise.all([
-        fetch('/api/market/overview'),
-        fetch('/api/market/stocks?universe=ALL'),
-        fetch('/api/market/dividends'),
-        fetch('/api/providers'),
+      const [overview, stJson, divJson, provJson] = await Promise.all([
+        apiFetchJson<MarketOverviewPayload>('/api/market/overview'),
+        apiFetchJson<{ stocks: StockSnapshot[] }>('/api/market/stocks?universe=ALL'),
+        apiFetchJson<{ calendar: DividendEvent[]; comiHistory: DividendEvent[] }>('/api/market/dividends'),
+        apiFetchJson<{ providers: ProviderStatus[] }>('/api/providers'),
       ]);
-      if (!ovRes.ok || !stRes.ok) throw new Error('Failed to load EGX market endpoints');
-
-      const overview = (await ovRes.json()) as MarketOverviewPayload;
-      const stJson = (await stRes.json()) as { stocks: StockSnapshot[] };
-      const divJson = (await divRes.json()) as {
-        calendar: DividendEvent[];
-        comiHistory: DividendEvent[];
-      };
-      const provJson = (await provRes.json()) as { providers: ProviderStatus[] };
 
       const activeRegion = get().marketRegion;
       const isEgx = activeRegion === 'EGX';
@@ -374,9 +364,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (get().newsStatus === null) {
           void get().refreshNews(INTERNATIONAL_MARKETS.EGX.newsQuery, 'EGX');
         }
-        fetch('/api/market/region/EGX?limit=400')
-          .then((r) => (r.ok ? r.json() : null))
-          .then((egxSnap: RegionalMarketSnapshot | null) => {
+        apiFetchJson<RegionalMarketSnapshot>('/api/market/region/EGX?limit=400')
+          .then((egxSnap) => {
             if (!egxSnap || get().marketRegion !== 'EGX') return;
             const bySym = new Map(stJson.stocks.map((s) => [s.symbol, s]));
             for (const st of egxSnap.stocks) {
@@ -394,8 +383,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       // Fetch live World Bank + FX history asynchronously without blocking UI
-      fetch('/api/macro')
-        .then((r) => (r.ok ? r.json() : null))
+      apiFetchJson<{
+        cbeAndFx?: MacroIndicator[];
+        worldBank?: MacroIndicator[];
+        worldBankStatus?: 'LIVE' | 'UNAVAILABLE';
+        usdEgpHistory?: { date: string; close: number }[];
+      }>('/api/macro')
         .then((macJson) => {
           if (!macJson) return;
           set({
@@ -421,14 +414,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ newsLoading: true });
     try {
       const url = `/api/news?region=${encodeURIComponent(targetRegion)}&q=${encodeURIComponent(effectiveQuery)}`;
-      const res = await fetch(url);
-      const json = (await res.json()) as {
+      const json = await apiFetchJson<{
         region?: MarketRegion;
         articles: NewsArticle[];
         activeSources?: string[];
         feedStatus: 'LIVE' | 'UNAVAILABLE';
         statusMessage: string;
-      };
+      }>(url);
       if (get().marketRegion !== targetRegion) return;
       set({
         news: json.articles ?? [],
@@ -453,9 +445,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshProviders: async () => {
     try {
-      const res = await fetch('/api/providers');
-      if (!res.ok) return;
-      const json = (await res.json()) as { providers: ProviderStatus[] };
+      const json = await apiFetchJson<{ providers: ProviderStatus[] }>('/api/providers');
       set({ providers: json.providers });
     } catch {
       // ignore transient

@@ -6,6 +6,7 @@ import { computeLogReturns } from '../engines/statisticalAnalysis.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
 export const RiskAnalysisPage: React.FC = () => {
@@ -27,8 +28,7 @@ export const RiskAnalysisPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/market/bars?symbol=EGX30.INDX&timeframe=1d&limit=260')
-      .then((r) => r.json())
+    apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=EGX30.INDX&timeframe=1d&limit=260')
       .then((e) => {
         if (active) setEgxBars(e.bars ?? []);
       })
@@ -44,9 +44,10 @@ export const RiskAnalysisPage: React.FC = () => {
     let active = true;
     Promise.all(
       syms.slice(0, 12).map((sym) =>
-        fetch(`/api/market/bars?symbol=${encodeURIComponent(sym)}&timeframe=1d&limit=260`)
-          .then((r) => r.json())
-          .then((j) => [sym, Array.isArray(j.bars) ? (j.bars as NormalizedBar[]) : []] as const)
+        apiFetchJson<{ bars?: NormalizedBar[] }>(
+          `/api/market/bars?symbol=${encodeURIComponent(sym)}&timeframe=1d&limit=260`,
+        )
+          .then((j) => [sym, Array.isArray(j.bars) ? j.bars : []] as const)
           .catch(() => [sym, [] as NormalizedBar[]] as const),
       ),
     ).then((entries) => {

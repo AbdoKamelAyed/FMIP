@@ -17,6 +17,12 @@ import { IntelligenceSpinner, IntelligenceSkeleton } from '../components/common/
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
 import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
+import {
+  inferRegionFromSymbol,
+  isContinuous24hInstrument,
+  upsertLiveSessionBar,
+} from '../engines/barMerger.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type {
   DailySessionReportPayload,
   LiveSessionPayload,
@@ -64,36 +70,75 @@ export const OverviewPage: React.FC = () => {
   }, [marketRegion]);
 
   useEffect(() => {
-    fetch('/api/market/live-session?limit=5')
-      .then((r) => r.json())
-      .then((json: LiveSessionPayload) => setLiveSession(json))
+    apiFetchJson<LiveSessionPayload>('/api/market/live-session?limit=5')
+      .then((json) => setLiveSession(json))
       .catch(() => {});
-    fetch('/api/market/session-report')
-      .then((r) => r.json())
-      .then((json: DailySessionReportPayload) => setSessionReport(json))
+    apiFetchJson<DailySessionReportPayload>('/api/market/session-report')
+      .then((json) => setSessionReport(json))
       .catch(() => {});
   }, []);
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/market/bars?symbol=${encodeURIComponent(indexSymbol)}&timeframe=1d&limit=365`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (!active) return;
-        if (Array.isArray(json.bars)) {
-          setEgx30Bars(json.bars);
-          if (json.source) setBarSource(json.source);
-        } else {
-          setEgx30Bars([]);
-        }
-      })
-      .catch(() => {
-        if (active) setEgx30Bars([]);
-      });
+    const loadHeroBars = () => {
+      apiFetchJson<{ bars?: NormalizedBar[]; source?: string }>(
+        `/api/market/bars?symbol=${encodeURIComponent(indexSymbol)}&timeframe=1d&limit=365`,
+      )
+        .then((json) => {
+          if (!active) return;
+          if (Array.isArray(json.bars)) {
+            setEgx30Bars(json.bars);
+            if (json.source) setBarSource(json.source);
+          } else {
+            setEgx30Bars([]);
+          }
+        })
+        .catch(() => {
+          if (active) setEgx30Bars([]);
+        });
+    };
+    loadHeroBars();
+    const timer = setInterval(() => {
+      const reg = inferRegionFromSymbol(indexSymbol);
+      if (computeMarketSchedule(reg, new Date()).isOpen) {
+        loadHeroBars();
+      }
+    }, 20_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [indexSymbol]);
+
+  const liveMergedHeroBars = useMemo(() => {
+    if (egx30Bars.length === 0) return egx30Bars;
+    const symRegion = inferRegionFromSymbol(indexSymbol);
+    const continuous = isContinuous24hInstrument(indexSymbol);
+    const isSymOpen = liveTicks?.marketOpenMap?.[symRegion] ?? false;
+    if (!liveTicks || !isSymOpen) return egx30Bars;
+
+    let tickPrice: number | null = null;
+    let tickVol: number | undefined;
+    if (indexSymbol.includes('INDX')) {
+      const matched = Object.values(liveTicks.indices).find((i) => i.symbol === indexSymbol);
+      if (matched && matched.price > 0) tickPrice = matched.price;
+    } else {
+      const eq = liveTicks.equities[indexSymbol];
+      if (eq && eq.close > 0) {
+        tickPrice = eq.close;
+        tickVol = eq.volume;
+      }
+    }
+    if (tickPrice === null) return egx30Bars;
+    return upsertLiveSessionBar(
+      egx30Bars,
+      { close: tickPrice, volume: tickVol, source: `${barSource} · WS Live` },
+      '1d',
+      symRegion,
+      liveTicks.serverEpochMs ? new Date(liveTicks.serverEpochMs) : new Date(),
+      continuous,
+    );
+  }, [egx30Bars, liveTicks, indexSymbol, barSource]);
 
   const activeHeroStock = useMemo(
     () => stocks.find((s) => s.symbol === indexSymbol),
@@ -156,10 +201,10 @@ export const OverviewPage: React.FC = () => {
   }
 
   const activeSched = computeMarketSchedule(marketRegion, nowDate);
-  const liveIdx = activeSched.isOpen ? liveTicks?.indices[marketRegion] : undefined;
+  const liveIdx = liveTicks?.indices[marketRegion];
 
   const egxChangePct =
-    liveIdx && marketRegion === 'EGX'
+    liveIdx && marketRegion === 'EGX' && liveIdx.price > 0
       ? liveIdx.changePct
       : overview.egx30Latest && overview.egx30Prev && overview.egx30Prev.close > 0
         ? ((overview.egx30Latest.close - overview.egx30Prev.close) /
@@ -168,15 +213,15 @@ export const OverviewPage: React.FC = () => {
         : regionProfile.mainIndexChangePct;
 
   const activeIndexClose =
-    liveIdx?.price ??
+    (activeSched.isOpen ? liveIdx?.price : undefined) ??
     (marketRegion === 'EGX'
-      ? overview.egx30Latest?.close ?? regionProfile.mainIndexClose
-      : regionSnapshot?.mainIndexClose ?? regionProfile.mainIndexClose);
+      ? (overview.egx30Latest?.close ?? liveIdx?.price ?? regionProfile.mainIndexClose)
+      : (regionSnapshot?.mainIndexClose ?? liveIdx?.price ?? regionProfile.mainIndexClose));
   const activeIndexChangePct =
-    liveIdx?.changePct ??
+    (activeSched.isOpen ? liveIdx?.changePct : undefined) ??
     (marketRegion === 'EGX'
       ? egxChangePct
-      : regionSnapshot?.mainIndexChangePct ?? regionProfile.mainIndexChangePct);
+      : (regionSnapshot?.mainIndexChangePct ?? liveIdx?.changePct ?? regionProfile.mainIndexChangePct));
 
   const usdEgp = liveTicks?.fx.usdEgp ?? overview.usdEgpRate;
   const cbeDep =
@@ -943,8 +988,8 @@ export const OverviewPage: React.FC = () => {
             </div>
           }
           footer={{
-            dataSource: `${barSource} (${indexSymbol})`,
-            lastUpdated: overview.asOfDate,
+            dataSource: `${liveMergedHeroBars[liveMergedHeroBars.length - 1]?.source ?? barSource} (${indexSymbol})`,
+            lastUpdated: liveMergedHeroBars[liveMergedHeroBars.length - 1]?.date ?? overview.asOfDate,
             timeframe: '1D (Trailing 365 Bars)',
             currency: indexSymbol.includes('INDX') ? 'PTS' : regionProfile.currencyCode,
             units: indexSymbol.includes('INDX') ? 'Index Points' : 'Price / Share',
@@ -952,7 +997,7 @@ export const OverviewPage: React.FC = () => {
           }}
         >
           <LightweightPriceChart
-            bars={egx30Bars}
+            bars={liveMergedHeroBars}
             chartStyle="CANDLESTICK"
             height={340}
           />

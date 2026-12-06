@@ -3,6 +3,7 @@ import { Bot, Send } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
+import { apiFetchResult } from '../utils/apiClient.ts';
 
 export const AiAnalystPage: React.FC = () => {
   const { stocks, selectedSymbol, language, setSelectedSymbol } = useAppStore();
@@ -21,7 +22,13 @@ export const AiAnalystPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/analyze', {
+      const res = await apiFetchResult<{
+        analysis?: string;
+        groundedSymbol: string;
+        asOfDate: string;
+        model: string;
+        error?: string;
+      }>('/api/ai/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -30,13 +37,12 @@ export const AiAnalystPage: React.FC = () => {
           language,
         }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? 'AI analysis failed');
-      setResponse(json.analysis ?? '');
+      if (!res.ok) throw new Error(res.data?.error ?? 'AI analysis failed');
+      setResponse(res.data.analysis ?? '');
       setMeta({
-        symbol: json.groundedSymbol,
-        asOfDate: json.asOfDate,
-        model: json.model,
+        symbol: res.data.groundedSymbol,
+        asOfDate: res.data.asOfDate,
+        model: res.data.model,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to reach AI Analyst');

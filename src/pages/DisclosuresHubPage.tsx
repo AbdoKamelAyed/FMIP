@@ -12,6 +12,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
+import { resolveRuntimeAssetBase } from '../utils/staticMarketFallback.ts';
 import type { EgxOfficialDocument } from '../shared/types.ts';
 
 export const DisclosuresHubPage: React.FC = () => {
@@ -21,11 +23,7 @@ export const DisclosuresHubPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/market/docs')
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
+    apiFetchJson<{ documents?: EgxOfficialDocument[] }>('/api/market/docs')
       .then((data) => {
         setDocuments(data.documents ?? []);
       })
@@ -249,7 +247,7 @@ export const DisclosuresHubPage: React.FC = () => {
                   {doc.fileName}
                 </span>
                 <a
-                  href={doc.filePath}
+                  href={`${resolveRuntimeAssetBase()}${doc.filePath.replace(/^\//, '')}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   download

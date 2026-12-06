@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore.ts';
+import { isStaticDeployment } from '../../utils/apiClient.ts';
 
 interface CompanyLogoProps {
   code: string;
@@ -37,7 +38,10 @@ export const CompanyLogo: React.FC<CompanyLogoProps> = ({
   }, [logoid, stocks, symbol, cleanCode]);
 
   const resolvedSrc =
-    logoUrl ?? (storeLogoId ? `/api/market/logo?id=${encodeURIComponent(storeLogoId)}` : null);
+    logoUrl ??
+    (!isStaticDeployment() && storeLogoId
+      ? `/api/market/logo?id=${encodeURIComponent(storeLogoId)}`
+      : null);
 
   useEffect(() => {
     setFailed(false);

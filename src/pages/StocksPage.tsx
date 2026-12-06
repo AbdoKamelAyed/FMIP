@@ -13,6 +13,7 @@ import {
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
 import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { CompanyProfilePayload, StockSnapshot, UniverseFilter } from '../shared/types.ts';
 
 type SortKey = 'symbol' | 'close' | 'changePercent' | 'change5dPercent' | 'dollarVolume' | 'relVolume';
@@ -107,9 +108,10 @@ export const StocksPage: React.FC = () => {
     let active = true;
     setSearchingRemote(true);
     const timer = setTimeout(() => {
-      fetch(`/api/market/search?region=${encodeURIComponent(marketRegion)}&q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((json: { stocks?: StockSnapshot[] } | null) => {
+      apiFetchJson<{ stocks?: StockSnapshot[] }>(
+        `/api/market/search?region=${encodeURIComponent(marketRegion)}&q=${encodeURIComponent(q)}`,
+      )
+        .then((json) => {
           if (active && Array.isArray(json?.stocks)) {
             setRemoteMatches(json.stocks);
           }
@@ -202,9 +204,8 @@ export const StocksPage: React.FC = () => {
     let active = true;
     setProfile(null);
     setLoadingProfile(true);
-    fetch(`/api/market/company/${encodeURIComponent(targetSymbol)}`)
-      .then((r) => r.json())
-      .then((json: CompanyProfilePayload) => {
+    apiFetchJson<CompanyProfilePayload>(`/api/market/company/${encodeURIComponent(targetSymbol)}`)
+      .then((json) => {
         if (active && json.symbol) setProfile(json);
       })
       .catch(() => {

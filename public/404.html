@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FMIP — Financial Market Intelligence Platform</title>
+    <script type="text/javascript">
+      // Single Page Apps for GitHub Pages: preserve canonical subpath base & prevent loop redirects
+      (function () {
+        var l = window.location;
+        var configuredBase = '';
+        var fmipMatch = /^\/fmip(\/|$)/i.exec(l.pathname);
+        var base = configuredBase || (fmipMatch ? '/FMIP' : '');
+        var prefixLen = fmipMatch
+          ? 5
+          : (base && (l.pathname === base || l.pathname.indexOf(base + '/') === 0) ? base.length : 0);
+        var routePath = prefixLen > 0 ? (l.pathname.slice(prefixLen) || '/') : (l.pathname || '/');
+        var params = new URLSearchParams(l.search);
+        if (routePath === '/' && params.has('p')) {
+          l.replace(
+            l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
+            base + '/' + l.search + l.hash
+          );
+          return;
+        }
+        l.replace(
+          l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') +
+          base + '/?p=' + encodeURIComponent(routePath + l.search) + l.hash
+        );
+      })();
+    </script>
+  </head>
+  <body></body>
+</html>

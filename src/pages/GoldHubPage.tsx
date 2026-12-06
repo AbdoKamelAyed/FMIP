@@ -15,6 +15,7 @@ import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { COMMODITIES_DATA } from '../data/commoditiesData.ts';
 import type { CommodityAsset, NormalizedBar } from '../shared/types.ts';
 import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 
 type CommodityCategoryFilter = 'ALL' | 'PRECIOUS_METALS' | 'ENERGY_OILS' | 'LOCAL_BULLION';
 type CandlestickTimeframe = '1D' | '1W' | '1M';
@@ -53,12 +54,11 @@ export const GoldHubPage: React.FC = () => {
   // Hydrate initial live spot quotes & EGP FX on mount
   useEffect(() => {
     let active = true;
-    fetch('/api/market/commodities')
-      .then((r) => r.json())
+    apiFetchJson<{ commodities?: CommodityAsset[]; usdEgpRate?: number }>('/api/market/commodities')
       .then((json) => {
         if (!active) return;
         if (Array.isArray(json.commodities) && json.commodities.length > 0) {
-          setFetchedCommodities(json.commodities as CommodityAsset[]);
+          setFetchedCommodities(json.commodities);
         }
         if (typeof json.usdEgpRate === 'number' && json.usdEgpRate > 0) {
           setLiveUsdEgp(json.usdEgpRate);
@@ -102,13 +102,14 @@ export const GoldHubPage: React.FC = () => {
     const mapping = ASSET_TO_YAHOO[selectedAssetId] ?? { ticker: 'GC=F' };
     let active = true;
     setRealBars(null);
-    fetch(`/api/market/bars?symbol=${encodeURIComponent(mapping.ticker)}&timeframe=1d&limit=120`)
-      .then((r) => r.json())
+    apiFetchJson<{ bars?: NormalizedBar[]; source?: string }>(
+      `/api/market/bars?symbol=${encodeURIComponent(mapping.ticker)}&timeframe=1d&limit=120`,
+    )
       .then((json) => {
         if (!active) return;
         if (Array.isArray(json.bars) && json.bars.length > 5) {
           const mult = mapping.gramMultiplier ?? 1;
-          const mapped = (json.bars as NormalizedBar[]).map((b) => ({
+          const mapped = json.bars.map((b) => ({
             ...b,
             open: b.open * mult,
             high: b.high * mult,

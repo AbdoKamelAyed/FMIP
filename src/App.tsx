@@ -4,6 +4,7 @@ import { FirebaseProvider } from './contexts/FirebaseContext.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 import { TerminalLayout } from './components/layout/TerminalLayout.tsx';
 import { useAppStore } from './store/useAppStore.ts';
+import { resolveBrowserRouterBasename } from './utils/spaRouting.ts';
 
 import { OverviewPage } from './pages/OverviewPage.tsx';
 import { MarketsPage } from './pages/MarketsPage.tsx';
@@ -58,39 +59,44 @@ const Bootstrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 };
 
 export default function App() {
+  const baseName = resolveBrowserRouterBasename(
+    window.location.pathname,
+    import.meta.env.BASE_URL,
+  );
   return (
     <ErrorBoundary>
       <FirebaseProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={baseName}>
           <Bootstrapper>
             <TerminalLayout>
-              <Routes>
-                <Route path="/" element={<OverviewPage />} />
-                <Route path="/markets" element={<MarketsPage />} />
-                <Route path="/stocks" element={<StocksPage />} />
-                <Route path="/watchlists" element={<WatchlistsPage />} />
-                <Route path="/sectors" element={<SectorsPage />} />
-                <Route path="/technical" element={<TechnicalAnalysisPage />} />
-                <Route path="/fundamental" element={<FundamentalAnalysisPage />} />
-                <Route path="/economic" element={<EconomicIntelligencePage />} />
-                <Route path="/news" element={<NewsIntelligencePage />} />
-                <Route path="/scanner" element={<MarketScannerPage />} />
-                <Route path="/recommendations" element={<RecommendationsPage />} />
-                <Route path="/statistical" element={<StatisticalResearchPage />} />
-                <Route path="/forecasting" element={<ForecastingPage />} />
-                <Route path="/portfolio" element={<PortfolioPage />} />
-                <Route path="/risk" element={<RiskAnalysisPage />} />
-                <Route path="/visualizations" element={<VisualizationCenterPage />} />
-                <Route path="/ai-analyst" element={<AiAnalystPage />} />
-                <Route path="/reports" element={<ReportsPage />} />
-                <Route path="/disclosures" element={<DisclosuresHubPage />} />
-                <Route path="/gold" element={<GoldHubPage />} />
-                <Route path="/updates" element={<VersionTimelinePage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </TerminalLayout>
-          </Bootstrapper>
+                <Routes>
+                  <Route path="/" element={<OverviewPage />} />
+                  <Route path="/markets" element={<MarketsPage />} />
+                  <Route path="/stocks" element={<StocksPage />} />
+                  <Route path="/watchlists" element={<WatchlistsPage />} />
+                  <Route path="/sectors" element={<SectorsPage />} />
+                  <Route path="/technical" element={<TechnicalAnalysisPage />} />
+                  <Route path="/fundamental" element={<FundamentalAnalysisPage />} />
+                  <Route path="/economic" element={<EconomicIntelligencePage />} />
+                  <Route path="/news" element={<NewsIntelligencePage />} />
+                  <Route path="/scanner" element={<MarketScannerPage />} />
+                  <Route path="/recommendations" element={<RecommendationsPage />} />
+                  <Route path="/statistical" element={<StatisticalResearchPage />} />
+                  <Route path="/forecasting" element={<ForecastingPage />} />
+                  <Route path="/portfolio" element={<PortfolioPage />} />
+                  <Route path="/risk" element={<RiskAnalysisPage />} />
+                  <Route path="/visualizations" element={<VisualizationCenterPage />} />
+                  <Route path="/ai-analyst" element={<AiAnalystPage />} />
+                  <Route path="/reports" element={<ReportsPage />} />
+                  <Route path="/disclosures" element={<DisclosuresHubPage />} />
+                  <Route path="/gold" element={<GoldHubPage />} />
+                  <Route path="/updates" element={<VersionTimelinePage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/index.html" element={<OverviewPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </TerminalLayout>
+            </Bootstrapper>
         </BrowserRouter>
       </FirebaseProvider>
     </ErrorBoundary>

@@ -23,7 +23,13 @@ import {
   formatSignedPct,
 } from '../utils/formatters.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
-import { computeMarketSchedule } from '../engines/marketCalendar.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
+import { computeMarketSchedule, isGlobalCommoditiesMarketOpen } from '../engines/marketCalendar.ts';
+import {
+  inferRegionFromSymbol,
+  isContinuous24hInstrument,
+  upsertLiveSessionBar,
+} from '../engines/barMerger.ts';
 import type {
   NormalizedBar,
   OrderBookMicrostructurePayload,
@@ -105,43 +111,69 @@ export const TechnicalAnalysisPage: React.FC = () => {
   const [microstructure, setMicrostructure] = useState<OrderBookMicrostructurePayload | null>(null);
   const [loadingOrderbook, setLoadingOrderbook] = useState(false);
 
+  const symRegion = useMemo(() => inferRegionFromSymbol(chartSymbol), [chartSymbol]);
+  const symSched = useMemo(() => computeMarketSchedule(symRegion, new Date()), [symRegion]);
+  const continuous24h = useMemo(() => isContinuous24hInstrument(chartSymbol), [chartSymbol]);
+
   useEffect(() => {
     let active = true;
-    setLoadingBars(true);
-    setBars([]);
-    fetch(`/api/market/bars?symbol=${encodeURIComponent(chartSymbol)}&timeframe=${timeframe}&limit=400`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (!active) return;
-        setBarsAvailable(Boolean(json.barsAvailable));
-        setBars(json.bars ?? []);
-        setIndicators(json.indicators ?? []);
-        setStructure(json.structure ?? null);
-        setFallbackSnap(json.snapshotFallback ?? null);
-        setMsg(json.message ?? '');
-        setSource(json.source ?? 'Local Archive');
-      })
-      .catch(() => {
-        if (active) setBarsAvailable(false);
-      })
-      .finally(() => {
-        if (active) setLoadingBars(false);
-      });
+    const fetchBarsPayload = (silent = false) => {
+      if (!silent) {
+        setLoadingBars(true);
+        setBars([]);
+      }
+      apiFetchJson<{
+        barsAvailable?: boolean;
+        bars?: NormalizedBar[];
+        indicators?: TechnicalIndicatorPoint[];
+        structure?: PriceStructureLevels | null;
+        snapshotFallback?: StockSnapshot | null;
+        message?: string;
+        source?: string;
+      }>(`/api/market/bars?symbol=${encodeURIComponent(chartSymbol)}&timeframe=${timeframe}&limit=400`)
+        .then((json) => {
+          if (!active) return;
+          setBarsAvailable(Boolean(json.barsAvailable));
+          setBars(json.bars ?? []);
+          setIndicators(json.indicators ?? []);
+          setStructure(json.structure ?? null);
+          setFallbackSnap(json.snapshotFallback ?? null);
+          setMsg(json.message ?? '');
+          setSource(json.source ?? 'Live TradingView & Yahoo Feed');
+        })
+        .catch(() => {
+          if (active && !silent) setBarsAvailable(false);
+        })
+        .finally(() => {
+          if (active && !silent) setLoadingBars(false);
+        });
+    };
+
+    fetchBarsPayload(false);
+
+    // Periodically synchronize live candles during open exchange hours
+    const timer = setInterval(() => {
+      const openNow = continuous24h
+        ? isGlobalCommoditiesMarketOpen(new Date())
+        : computeMarketSchedule(symRegion, new Date()).isOpen;
+      if (openNow) {
+        fetchBarsPayload(true);
+      }
+    }, 15_000);
+
     return () => {
       active = false;
+      clearInterval(timer);
     };
-  }, [chartSymbol, timeframe]);
+  }, [chartSymbol, timeframe, symRegion, continuous24h]);
 
   const loadOrderbook = async () => {
     setLoadingOrderbook(true);
     try {
-      const res = await fetch(`/api/market/orderbook/${encodeURIComponent(chartSymbol)}`);
-      if (res.ok) {
-        const json = (await res.json()) as OrderBookMicrostructurePayload;
-        setMicrostructure(json);
-      } else {
-        setMicrostructure(null);
-      }
+      const json = await apiFetchJson<OrderBookMicrostructurePayload>(
+        `/api/market/orderbook/${encodeURIComponent(chartSymbol)}`,
+      );
+      setMicrostructure(json);
     } catch {
       setMicrostructure(null);
     } finally {
@@ -154,11 +186,69 @@ export const TechnicalAnalysisPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartSymbol]);
 
+  const liveBars = useMemo(() => {
+    if (bars.length === 0) return bars;
+    const refNow = liveTicks?.serverEpochMs ? new Date(liveTicks.serverEpochMs) : new Date();
+    const isSymOpen = continuous24h
+      ? (liveTicks?.commoditiesOpen ?? isGlobalCommoditiesMarketOpen(refNow))
+      : (liveTicks?.marketOpenMap?.[symRegion] ?? symSched.isOpen);
+
+    if (liveTicks && isSymOpen) {
+      let tickPrice: number | null = null;
+      let tickVol: number | undefined;
+      if (chartSymbol.includes('INDX')) {
+        const matchedIdx = Object.values(liveTicks.indices).find((idx) => idx.symbol === chartSymbol);
+        if (matchedIdx && matchedIdx.price > 0) tickPrice = matchedIdx.price;
+      } else if (chartSymbol === 'USDEGP.FOREX' || chartSymbol === 'USDEGP') {
+        if (liveTicks.fx?.usdEgp > 0) tickPrice = liveTicks.fx.usdEgp;
+      } else if (continuous24h) {
+        const comm = liveTicks.commodities[chartSymbol] ?? liveTicks.commodities[chartSymbol.replace('=F', '')];
+        if (comm && comm.priceUsd > 0) tickPrice = comm.priceUsd;
+      } else {
+        const eq = liveTicks.equities[chartSymbol];
+        if (eq && eq.close > 0) {
+          tickPrice = eq.close;
+          tickVol = eq.volume;
+        }
+      }
+      if (tickPrice !== null && tickPrice > 0) {
+        return upsertLiveSessionBar(
+          bars,
+          { close: tickPrice, volume: tickVol, source: `${source} · WS Live` },
+          timeframe,
+          symRegion,
+          refNow,
+          continuous24h,
+        );
+      }
+    }
+
+    if (microstructure?.topOfBook && microstructure.topOfBook.last > 0) {
+      return upsertLiveSessionBar(
+        bars,
+        {
+          close: microstructure.topOfBook.last,
+          open: microstructure.topOfBook.open,
+          high: microstructure.topOfBook.high,
+          low: microstructure.topOfBook.low,
+          volume: microstructure.topOfBook.volume,
+          source: microstructure.topOfBook.source ?? source,
+        },
+        timeframe,
+        symRegion,
+        refNow,
+        continuous24h,
+      );
+    }
+
+    return bars;
+  }, [bars, liveTicks, microstructure, chartSymbol, timeframe, symRegion, symSched.isOpen, continuous24h, source]);
+
   const specializedOption = useMemo(() => {
-    if (bars.length === 0 || specMode === 'STANDARD') return null;
+    if (liveBars.length === 0 || specMode === 'STANDARD') return null;
 
     if (specMode === 'VOLUME_PROFILE') {
-      const { bins: vp, valueAreaLow, valueAreaHigh } = computeVolumeProfileBins(bars.slice(-160), 18);
+      const { bins: vp, valueAreaLow, valueAreaHigh } = computeVolumeProfileBins(liveBars.slice(-160), 18);
       return {
         tooltip: {
           trigger: 'axis' as const,
@@ -209,7 +299,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
     }
 
     if (specMode === 'RENKO') {
-      const bricks = transformToRenko(bars).slice(-60);
+      const bricks = transformToRenko(liveBars).slice(-60);
       return {
         tooltip: { trigger: 'axis' as const },
         grid: { left: 52, right: 20, top: 20, bottom: 28 },
@@ -249,7 +339,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
     }
 
     if (specMode === 'THREE_LINE_BREAK') {
-      const tlb = transformToThreeLineBreak(bars).slice(-60);
+      const tlb = transformToThreeLineBreak(liveBars).slice(-60);
       return {
         tooltip: { trigger: 'axis' as const },
         grid: { left: 52, right: 20, top: 20, bottom: 28 },
@@ -268,7 +358,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
     }
 
     if (specMode === 'KAGI') {
-      const kagi = transformToKagi(bars, 3).slice(-80);
+      const kagi = transformToKagi(liveBars, 3).slice(-80);
       return {
         tooltip: { trigger: 'axis' as const },
         grid: { left: 52, right: 20, top: 20, bottom: 28 },
@@ -285,7 +375,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
       };
     }
 
-    const pnf = transformToPointAndFigure(bars).slice(-40);
+    const pnf = transformToPointAndFigure(liveBars).slice(-40);
     return {
       tooltip: { trigger: 'axis' as const },
       grid: { left: 52, right: 20, top: 20, bottom: 28 },
@@ -301,7 +391,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
         },
       ],
     };
-  }, [bars, specMode]);
+  }, [liveBars, specMode]);
 
   const subIndicatorOption = useMemo(() => {
     const dates = indicators.map((p) => p.date);
@@ -408,41 +498,59 @@ export const TechnicalAnalysisPage: React.FC = () => {
                     {activeStock.name} · {activeStock.sector}
                   </span>
                 )}
+                <span
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                    (continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
+                      ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                      : 'bg-sky-500/10 text-sky-400 border border-sky-500/25'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      (continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
+                        ? 'bg-emerald-500 animate-pulse'
+                        : 'bg-sky-400'
+                    }`}
+                  />
+                  {(continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
+                    ? 'REAL-TIME LIVE'
+                    : `SESSION ${liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr}`}
+                </span>
               </div>
               <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                Close:{' '}
+                Last:{' '}
                 <strong className="text-slate-900 dark:text-white">
                   {chartSymbol.includes('INDX')
                     ? `${(
-                        liveTicks?.indices?.[chartSymbol]?.price ??
-                        bars[bars.length - 1]?.close ??
+                        liveBars[liveBars.length - 1]?.close ??
+                        liveTicks?.indices?.[symRegion]?.price ??
                         0
                       ).toLocaleString('en-US', { maximumFractionDigits: 2 })} PTS`
                     : `${formatRegionalPrice(
-                        activeStock?.close ??
-                          microstructure?.topOfBook?.last ??
-                          bars[bars.length - 1]?.close ??
+                        microstructure?.topOfBook?.last ??
+                          liveBars[liveBars.length - 1]?.close ??
+                          activeStock?.close ??
                           null,
                         nativeCur,
                         currency,
                         usdEgp,
                       )} ${nativeCur === 'EGP' ? currency : ''}`}
                 </strong>
-                {(activeStock || liveTicks?.indices?.[chartSymbol]) && (
+                {(activeStock || microstructure?.topOfBook || liveTicks?.indices?.[symRegion]) && (
                   <span
                     className={`ms-2 ${
-                      (liveTicks?.indices?.[chartSymbol]?.changePct ??
+                      (microstructure?.topOfBook?.changePercent ??
                         activeStock?.changePercent ??
-                        microstructure?.topOfBook?.changePercent ??
+                        liveTicks?.indices?.[symRegion]?.changePct ??
                         0) >= 0
                         ? 'text-emerald-500'
                         : 'text-rose-500'
                     }`}
                   >
                     {formatSignedPct(
-                      liveTicks?.indices?.[chartSymbol]?.changePct ??
+                      microstructure?.topOfBook?.changePercent ??
                         activeStock?.changePercent ??
-                        microstructure?.topOfBook?.changePercent ??
+                        liveTicks?.indices?.[symRegion]?.changePct ??
                         0,
                     )}
                   </span>
@@ -566,22 +674,22 @@ export const TechnicalAnalysisPage: React.FC = () => {
         <div className="p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg text-xs font-mono text-slate-400">
           Loading {timeframe.toUpperCase()} OHLCV series for {chartSymbol}...
         </div>
-      ) : barsAvailable && bars.length > 0 ? (
+      ) : barsAvailable && liveBars.length > 0 ? (
         <ChartFrame
           title={`${chartSymbol} — ${specMode === 'STANDARD' ? chartStyle.replace(/_/g, ' ') : specMode.replace(/_/g, ' ')}`}
-          subtitle="Interactive OHLCV, Kindle transformations & technical overlay workspace"
+          subtitle="Interactive OHLCV, live TradingView session candles & technical overlay workspace"
           footer={{
-            dataSource: source,
-            lastUpdated: bars[bars.length - 1]?.date ?? '2026-12-02',
+            dataSource: liveBars[liveBars.length - 1]?.source ?? source,
+            lastUpdated: liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr,
             timeframe: timeframe.toUpperCase(),
-            currency: chartSymbol.includes('INDX') ? 'PTS' : currency,
+            currency: chartSymbol.includes('INDX') ? 'PTS' : nativeCur,
             units: specMode === 'VOLUME_PROFILE' ? 'Volume by Price' : 'Price & Volume',
             dataStatus: 'VERIFIED',
           }}
         >
           {specMode === 'STANDARD' ? (
             <LightweightPriceChart
-              bars={bars}
+              bars={liveBars}
               indicators={indicators}
               structure={structure}
               chartStyle={chartStyle}
@@ -608,7 +716,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
       )}
 
       {/* Sub-indicator Pane + Technical Summary */}
-      {bars.length > 0 && (
+      {liveBars.length > 0 && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           <ChartFrame
             className="xl:col-span-2"
@@ -648,7 +756,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
             }
             footer={{
               dataSource: 'FMIP Technical Engine',
-              lastUpdated: lastInd?.date ?? '2026-12-02',
+              lastUpdated: liveBars[liveBars.length - 1]?.date ?? lastInd?.date ?? symSched.localDateStr,
               timeframe: timeframe.toUpperCase(),
               currency: 'IND',
               units: 'Oscillator Units',

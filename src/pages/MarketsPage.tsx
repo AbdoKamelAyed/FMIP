@@ -15,6 +15,7 @@ import {
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { GLOBAL_MARKET_COMPARISON_MATRIX, MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
 import { COUNTRY_EXCHANGES, computeMarketSchedule, getAllMarketSchedules } from '../engines/marketCalendar.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type {
   DailySessionReportPayload,
   LiveSessionPayload,
@@ -107,16 +108,12 @@ export const MarketsPage: React.FC = () => {
     setLoadingSession(true);
     try {
       if (marketRegion === 'EGX') {
-        const [sessRes, repRes] = await Promise.all([
-          fetch('/api/market/live-session?limit=40'),
-          fetch('/api/market/session-report'),
+        const [sessData, repData] = await Promise.all([
+          apiFetchJson<LiveSessionPayload>('/api/market/live-session?limit=40'),
+          apiFetchJson<DailySessionReportPayload>('/api/market/session-report'),
         ]);
-        if (sessRes.ok) {
-          setSessionData((await sessRes.json()) as LiveSessionPayload);
-        }
-        if (repRes.ok) {
-          setSessionReport((await repRes.json()) as DailySessionReportPayload);
-        }
+        setSessionData(sessData);
+        setSessionReport(repData);
       } else {
         await useAppStore.getState().setMarketRegion(marketRegion);
       }
@@ -136,9 +133,9 @@ export const MarketsPage: React.FC = () => {
       void loadSession();
       setSeriesLabels(['EGX30.INDX', 'SHARIAH.INDX', 'USD/EGP']);
       Promise.all([
-        fetch('/api/market/bars?symbol=EGX30.INDX&timeframe=1m&limit=24').then((r) => r.json()),
-        fetch('/api/market/bars?symbol=SHARIAH.INDX&timeframe=1m&limit=24').then((r) => r.json()),
-        fetch('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=24').then((r) => r.json()),
+        apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=EGX30.INDX&timeframe=1m&limit=24'),
+        apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=SHARIAH.INDX&timeframe=1m&limit=24'),
+        apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=24'),
       ])
         .then(([a, b, c]) => {
           if (!active) return;
@@ -150,14 +147,14 @@ export const MarketsPage: React.FC = () => {
     } else {
       setSeriesLabels([regionProfile.mainIndexSymbol, top1, top2]);
       Promise.all([
-        fetch(
+        apiFetchJson<{ bars?: NormalizedBar[] }>(
           `/api/market/bars?symbol=${encodeURIComponent(regionProfile.mainIndexSymbol)}&timeframe=1d&limit=90`,
-        ).then((r) => r.json()),
-        fetch(`/api/market/bars?symbol=${encodeURIComponent(top1)}&timeframe=1d&limit=90`).then(
-          (r) => r.json(),
         ),
-        fetch(`/api/market/bars?symbol=${encodeURIComponent(top2)}&timeframe=1d&limit=90`).then(
-          (r) => r.json(),
+        apiFetchJson<{ bars?: NormalizedBar[] }>(
+          `/api/market/bars?symbol=${encodeURIComponent(top1)}&timeframe=1d&limit=90`,
+        ),
+        apiFetchJson<{ bars?: NormalizedBar[] }>(
+          `/api/market/bars?symbol=${encodeURIComponent(top2)}&timeframe=1d&limit=90`,
         ),
       ])
         .then(([a, b, c]) => {

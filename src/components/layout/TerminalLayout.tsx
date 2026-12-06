@@ -40,6 +40,7 @@ import { computeMarketSchedule } from '../../engines/marketCalendar.ts';
 import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
 import { PWAInstallButton } from '../common/PWAInstallButton.tsx';
 import { NotificationCenterModal } from '../common/NotificationCenterModal.tsx';
+import { detectStaticBackend } from '../../utils/apiClient.ts';
 import type { LiveTickFrame, MarketRegion } from '../../shared/types.ts';
 
 const REGIONS: { id: MarketRegion; label: string; flag: string; title: string }[] = [
@@ -158,13 +159,14 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [theme, language]);
 
-  // WebSocket 1-second live telemetry & tick subscription
+  // WebSocket 1-second live telemetry & tick subscription (skipped in static hosting mode)
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closedByUser = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
     const connect = () => {
+      if (closedByUser) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws/market`);
       ws.onmessage = (evt) => {
@@ -187,7 +189,12 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       };
     };
-    connect();
+
+    void detectStaticBackend().then((isStatic) => {
+      if (!isStatic && !closedByUser) {
+        connect();
+      }
+    });
 
     return () => {
       closedByUser = true;
@@ -198,8 +205,9 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
 
   let currentLabel = t.nav.overview;
   let currentGroupLabel = t.sections.monitoring;
+  const normalizedPathname = location.pathname.replace(/\/+$/, '') || '/';
   for (const grp of NAV_GROUPS) {
-    const match = grp.items.find((it) => it.path === location.pathname);
+    const match = grp.items.find((it) => it.path === normalizedPathname);
     if (match) {
       currentLabel = t.nav[match.key] ?? match.key;
       currentGroupLabel = t.sections[grp.groupKey];
@@ -359,8 +367,22 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             </div>
           </div>
 
-          {/* Top Header Market Region Switcher */}
-          <div className="hidden xl:flex shrink-0 items-center border border-slate-200 dark:border-slate-700/80 rounded-lg text-xs bg-slate-50 dark:bg-[#0c1322] p-0.5 gap-0.5">
+          {/* Top Header Market Region Switcher (compact select below 2xl to prevent 1440px overflow) */}
+          <div className="hidden lg:flex 2xl:hidden shrink-0 items-center">
+            <select
+              aria-label="Select active market region"
+              value={marketRegion}
+              onChange={(e) => setMarketRegion(e.target.value as MarketRegion)}
+              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0c1322] text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-sky-500"
+            >
+              {REGIONS.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="hidden 2xl:flex shrink-0 items-center border border-slate-200 dark:border-slate-700/80 rounded-lg text-xs bg-slate-50 dark:bg-[#0c1322] p-0.5 gap-0.5">
             {REGIONS.map((r) => (
               <button
                 key={r.id}
@@ -373,7 +395,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
                 }`}
               >
-                <span className="hidden 2xl:inline">{r.flag}</span>
+                <span>{r.flag}</span>
                 <span className="font-mono">{r.label}</span>
               </button>
             ))}
@@ -381,7 +403,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
 
           <StockSearchBar
             mode="global"
-            className="hidden md:block flex-1 min-w-[150px] max-w-xs 2xl:max-w-md"
+            className="hidden md:block flex-1 min-w-[140px] max-w-xs 2xl:max-w-md"
           />
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">

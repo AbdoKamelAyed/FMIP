@@ -3,11 +3,14 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig } from 'vite';
 
-export default defineConfig(({ command }) => {
+export default defineConfig(() => {
+  const rawBase = process.env.VITE_BASE_PATH || '/';
+  const basePath = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
   return {
-    base: command === 'build' ? '/FMIP/' : '/',
+    base: basePath,
     plugins: [
       react(),
       tailwindcss(),
@@ -15,30 +18,31 @@ export default defineConfig(({ command }) => {
         registerType: 'autoUpdate',
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
-          id: '/',
+          id: basePath,
           name: 'FMIP — Financial Market Intelligence Platform',
           short_name: 'FMIP',
-          description: 'Real-time financial intelligence across 9 global markets including Wall St (NYSE/NASDAQ), Tokyo, Cairo, London and Gulf exchanges.',
+          description:
+            'Real-time financial intelligence across 9 global markets including Wall St (NYSE/NASDAQ), Tokyo, Cairo, London and Gulf exchanges.',
           theme_color: '#0B1120',
           background_color: '#0B1120',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: basePath,
+          scope: basePath,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${basePath}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${basePath}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${basePath}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -47,13 +51,23 @@ export default defineConfig(({ command }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['404.html'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
+          navigateFallbackDenylist: [/^\/api\//],
         },
         devOptions: {
           enabled: true,
           type: 'module',
         },
       }),
+      {
+        name: 'rewrite-html-base-icons',
+        transformIndexHtml(html: string): string {
+          return html
+            .replace('href="/apple-touch-icon.png"', `href="${basePath}apple-touch-icon.png"`)
+            .replace('href="/icon.svg"', `href="${basePath}icon.svg"`);
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -68,7 +82,56 @@ export default defineConfig(({ command }) => {
           const srcAssets = path.resolve(__dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
+          }
+
+          // For subpath static hosting (e.g. GitHub Pages /FMIP/), materialize HTML entry points
+          // for every SPA route and bind configuredBase in 404.html so refreshes return HTTP 200
+          // directly without ever redirecting back to the root domain.
+          const normalizedBase = basePath.replace(/\/$/, '');
+          if (normalizedBase && fs.existsSync(distDir)) {
+            const notFoundPath = path.join(distDir, '404.html');
+            if (fs.existsSync(notFoundPath)) {
+              const raw404 = fs.readFileSync(notFoundPath, 'utf8');
+              fs.writeFileSync(
+                notFoundPath,
+                raw404.replace("var configuredBase = '';", `var configuredBase = '${normalizedBase}';`),
+              );
+            }
+
+            const indexPath = path.join(distDir, 'index.html');
+            if (fs.existsSync(indexPath)) {
+              const indexHtml = fs.readFileSync(indexPath, 'utf8');
+              const staticRoutes = [
+                'markets',
+                'stocks',
+                'watchlists',
+                'sectors',
+                'technical',
+                'fundamental',
+                'economic',
+                'news',
+                'scanner',
+                'recommendations',
+                'statistical',
+                'forecasting',
+                'portfolio',
+                'risk',
+                'visualizations',
+                'ai-analyst',
+                'reports',
+                'disclosures',
+                'gold',
+                'updates',
+                'settings',
+              ];
+              for (const route of staticRoutes) {
+                fs.writeFileSync(path.join(distDir, `${route}.html`), indexHtml);
+                const routeDir = path.join(distDir, route);
+                fs.mkdirSync(routeDir, { recursive: true });
+                fs.writeFileSync(path.join(routeDir, 'index.html'), indexHtml);
+              }
+            }
           }
         },
       },

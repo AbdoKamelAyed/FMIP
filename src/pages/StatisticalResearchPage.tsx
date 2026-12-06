@@ -19,6 +19,7 @@ import {
   detectOutliers,
 } from '../engines/statisticalAnalysis.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
 export const StatisticalResearchPage: React.FC = () => {
@@ -41,18 +42,19 @@ export const StatisticalResearchPage: React.FC = () => {
 
   useEffect(() => {
     const tf = targetSym === 'USDEGP.FOREX' || targetSym === 'SHARIAH.INDX' ? '1m' : '1d';
-    fetch(`/api/market/bars?symbol=${encodeURIComponent(targetSym)}&timeframe=${tf}&limit=360`)
-      .then((r) => r.json())
+    apiFetchJson<{ bars?: NormalizedBar[] }>(
+      `/api/market/bars?symbol=${encodeURIComponent(targetSym)}&timeframe=${tf}&limit=360`,
+    )
       .then((json) => setBars(json.bars ?? []))
       .catch(() => setBars([]));
   }, [targetSym]);
 
   useEffect(() => {
     Promise.all([
-      fetch(`/api/market/bars?symbol=${encodeURIComponent(benchSym)}&timeframe=1d&limit=180`).then((r) =>
-        r.json(),
+      apiFetchJson<{ bars?: NormalizedBar[] }>(
+        `/api/market/bars?symbol=${encodeURIComponent(benchSym)}&timeframe=1d&limit=180`,
       ),
-      fetch('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=120').then((r) => r.json()),
+      apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=120'),
     ])
       .then(([e, f]) => {
         setEgxBars(e.bars ?? []);

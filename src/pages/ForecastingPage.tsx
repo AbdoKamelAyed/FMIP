@@ -5,6 +5,7 @@ import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { ForecastModelType, ForecastResult } from '../engines/forecastingEngine.ts';
 
 export const ForecastingPage: React.FC = () => {
@@ -35,10 +36,16 @@ export const ForecastingPage: React.FC = () => {
     let active = true;
     setLoading(true);
     setStatusMsg('');
-    fetch(
+    apiFetchJson<{
+      barsAvailable?: boolean;
+      historyDates?: string[];
+      historyCloses?: number[];
+      forecast?: ForecastResult | null;
+      source?: string;
+      message?: string;
+    }>(
       `/api/analytics/forecast?symbol=${encodeURIComponent(symbol)}&timeframe=1d&horizon=${horizon}&model=${model}`,
     )
-      .then((r) => r.json())
       .then((json) => {
         if (!active) return;
         setBarsAvailable(json.barsAvailable !== false);

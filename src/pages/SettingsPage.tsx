@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, Code2, Copy, KeyRound, Play, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
+import { apiFetchJson, apiFetchResult } from '../utils/apiClient.ts';
 
 interface EnvKeyDescriptor {
   envVar: string;
@@ -55,7 +56,7 @@ export const SettingsPage: React.FC = () => {
     setMcpArgs(JSON.stringify(argsObj, null, 2));
     const start = Date.now();
     try {
-      const res = await fetch('/api/mcp/datacedar', {
+      const res = await apiFetchResult<unknown>('/api/mcp/datacedar', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -69,8 +70,7 @@ export const SettingsPage: React.FC = () => {
         }),
       });
       setMcpStatus(res.status);
-      const json = await res.json();
-      setMcpResponse(JSON.stringify(json, null, 2));
+      setMcpResponse(JSON.stringify(res.data, null, 2));
       setMcpLatency(Date.now() - start);
     } catch (err) {
       setMcpStatus(500);
@@ -83,8 +83,7 @@ export const SettingsPage: React.FC = () => {
 
   const loadEnvKeys = async () => {
     try {
-      const res = await fetch('/api/providers');
-      const json = await res.json();
+      const json = await apiFetchJson<{ envKeys?: EnvKeyDescriptor[] }>('/api/providers');
       if (Array.isArray(json.envKeys)) {
         setEnvKeys(json.envKeys);
       }
@@ -130,10 +129,10 @@ export const SettingsPage: React.FC = () => {
   const handleCheckProvider = async (providerId: string) => {
     setCheckingId(providerId);
     try {
-      const res = await fetch(`/api/providers/${encodeURIComponent(providerId)}/check`, {
-        method: 'POST',
-      });
-      const json = (await res.json()) as ProviderCheckResult;
+      const json = await apiFetchJson<ProviderCheckResult>(
+        `/api/providers/${encodeURIComponent(providerId)}/check`,
+        { method: 'POST' },
+      );
       setCheckResults((prev) => ({ ...prev, [providerId]: json }));
       await refreshProviders();
     } catch {

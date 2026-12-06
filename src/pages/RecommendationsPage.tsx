@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type {
   ChannelPerformanceLeaderboard,
   PriceLadder,
@@ -44,9 +45,11 @@ export const RecommendationsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/market/recommendations');
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
+      const json = await apiFetchJson<{
+        calls?: ScoredAnalystCall[];
+        channels?: ChannelPerformanceLeaderboard[];
+        asOfDate?: string;
+      }>('/api/market/recommendations');
       setCalls(json.calls ?? []);
       setChannels(json.channels ?? []);
       setAsOfDate(json.asOfDate ?? '');

@@ -18,10 +18,29 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      // Restore GitHub Pages 404 redirect path synchronously before React Router mounts
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var p = params.get('p');
+        if (!p) return;
+        var pathname = window.location.pathname;
+        var fmipMatch = /^\/fmip(\/|$)/i.exec(pathname);
+        var base = fmipMatch ? pathname.slice(0, 5) : '';
+        var qIdx = p.indexOf('?');
+        var rawPath = qIdx >= 0 ? p.slice(0, qIdx) : p;
+        var rawQuery = qIdx >= 0 ? p.slice(qIdx) : '';
+        var targetPath = (rawPath.charAt(0) === '/' ? rawPath : '/' + rawPath).replace(/\/{2,}/g, '/');
+        params.delete('p');
+        var extra = params.toString();
+        var sep = extra ? (rawQuery ? '&' : '?') : '';
+        var restored = base + targetPath + rawQuery + sep + extra + window.location.hash;
+        window.history.replaceState(null, '', restored);
+      })();
+    </script>
   </head>
   <body class="bg-slate-50 text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 antialiased selection:bg-sky-500/20">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

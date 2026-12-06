@@ -1,4 +1,6 @@
 import type {
+  EgxSessionPhase,
+  EgxSessionSchedule,
   MarketCalendarHoliday,
   MarketPhaseCode,
   MarketRegion,
@@ -616,3 +618,78 @@ export function isGlobalCommoditiesMarketOpen(now = new Date()): boolean {
 export function mergeLiveQuoteIfMarketOpen<T>(previous: T, incoming: T, isMarketOpen: boolean): T {
   return isMarketOpen ? incoming : previous;
 }
+
+export function computeEgxSessionSchedule(now = new Date()): EgxSessionSchedule {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+
+  const getPart = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  const year = Number(getPart('year'));
+  const month = Number(getPart('month'));
+  const day = Number(getPart('day'));
+  const weekdayName = getPart('weekday');
+  const hour = Number(getPart('hour')) % 24;
+  const minute = Number(getPart('minute'));
+
+  const dayIndexMap: Record<string, number> = {
+    Sunday: 0,
+    Monday: 1,
+    Tuesday: 2,
+    Wednesday: 3,
+    Thursday: 4,
+    Friday: 5,
+    Saturday: 6,
+  };
+  const dow = dayIndexMap[weekdayName] ?? 0;
+  const minsOfDay = hour * 60 + minute;
+  const isTradingDay = dow >= 0 && dow <= 4; // Sun-Thu on EGX
+
+  let phase: EgxSessionPhase = 'CLOSED';
+  if (isTradingDay) {
+    if (minsOfDay >= 570 && minsOfDay < 600) phase = 'PRE_OPEN_AUCTION';
+    else if (minsOfDay >= 600 && minsOfDay < 855) phase = 'CONTINUOUS_TRADING';
+    else if (minsOfDay >= 855 && minsOfDay <= 870) phase = 'CLOSING_AUCTION';
+  }
+
+  let daysOffset = 0;
+  if (!isTradingDay || minsOfDay >= 600) {
+    daysOffset = 1;
+    while ((dow + daysOffset) % 7 > 4) {
+      daysOffset++;
+    }
+  }
+
+  const nextCairoDateUtc = new Date(Date.UTC(year, month - 1, day + daysOffset));
+  const nextSessionDate = nextCairoDateUtc.toISOString().slice(0, 10);
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const nextSessionDayName = dayNames[(dow + daysOffset) % 7];
+
+  const minutesUntilNextOpen =
+    daysOffset === 0
+      ? Math.max(0, 600 - minsOfDay)
+      : daysOffset * 1440 + (600 - minsOfDay);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    cairoNowIso: `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:00+02:00`,
+    cairoDisplayTime: `${pad(hour)}:${pad(minute)} Cairo (EET)`,
+    cairoDayName: weekdayName,
+    phase,
+    isTradingDay,
+    nextSessionDate,
+    nextSessionDayName,
+    preOpenTimeCairo: '09:30 Cairo (EET)',
+    marketOpenTimeCairo: '10:00 Cairo (EET)',
+    marketCloseTimeCairo: '14:30 Cairo (EET)',
+    minutesUntilNextOpen,
+  };
+}
+

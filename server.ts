@@ -18,9 +18,20 @@ import { computeFullIndicators, computePriceStructure } from './src/engines/tech
 import { computeDescriptiveStats, computeLogReturns } from './src/engines/statisticalAnalysis.ts';
 import { runForecastPipeline, type ForecastModelType } from './src/engines/forecastingEngine.ts';
 import {
+  aggregateDailyBars,
   buildDailySessionReportPayload,
   computeVolumeProfileBins,
 } from './src/engines/sessionConclusion.ts';
+import {
+  aggregateIntradayToDailyBars,
+  getLatestTradingSessionDate,
+  getRegionTimeZone,
+  inferRegionFromSymbol,
+  isContinuous24hInstrument,
+  mergeHistoricalAndLiveBars,
+  upsertLiveSessionBar,
+  type LiveSessionQuoteInput,
+} from './src/engines/barMerger.ts';
 import {
   enrichStocksWithFundamentals,
   type YahooFundamentalRecord,
@@ -58,6 +69,7 @@ async function startServer() {
   const events = detectMarketEvents(archive.stocks);
 
   const usdEgpMacro = archive.macroCbeFx.find((m) => m.name === 'USD / EGP')?.value ?? 54.07;
+  let cachedTickBase: LiveTickFrame | null = null;
 
   const getEnrichedUniverse = async (): Promise<StockSnapshot[]> => {
     const [tvSession, yahooMap] = await Promise.all([
@@ -97,35 +109,146 @@ async function startServer() {
     }
   };
 
+  const resolveLiveSessionQuote = async (symbol: string): Promise<LiveSessionQuoteInput | null> => {
+    const up = symbol.trim().toUpperCase();
+    const isEgx = up.endsWith('.EGX') || up === 'EGX30.INDX' || up === 'SHARIAH.INDX';
+    if (up === 'EGX30.INDX') {
+      const tvEgx = await providerManager.fetchTradingViewEgxSession(30).catch(() => null);
+      if (tvEgx?.egx30Quote && tvEgx.egx30Quote.close > 0) {
+        return {
+          close: tvEgx.egx30Quote.close,
+          open: tvEgx.egx30Quote.open,
+          high: tvEgx.egx30Quote.high,
+          low: tvEgx.egx30Quote.low,
+          volume: tvEgx.egx30Quote.volume,
+          source: 'TradingView EGX Live',
+        };
+      }
+      const tickIdx = cachedTickBase?.indices?.EGX;
+      if (tickIdx && tickIdx.price > 0) {
+        return { close: tickIdx.price, source: 'TradingView EGX Live' };
+      }
+      return null;
+    }
+
+    if (isEgx && up.endsWith('.EGX')) {
+      const code = archive.stockMap.get(up)?.code ?? up.replace(/\.EGX$/i, '');
+      const micro = await providerManager.fetchTradingViewMicrostructure(code).catch(() => null);
+      if (micro && micro.last > 0) {
+        return {
+          close: micro.last,
+          open: micro.open,
+          high: micro.high,
+          low: micro.low,
+          volume: micro.volume,
+          source: 'TradingView Egypt Live',
+        };
+      }
+      const tickEq = cachedTickBase?.equities?.[up];
+      if (tickEq && tickEq.close > 0) {
+        return {
+          close: tickEq.close,
+          volume: tickEq.volume,
+          source: 'TradingView Egypt Live',
+        };
+      }
+      return null;
+    }
+
+    if (up === 'USDEGP.FOREX' || up === 'USDEGP') {
+      const fx = cachedTickBase?.fx?.usdEgp;
+      return fx && fx > 0 ? { close: fx, source: 'Live FX Feed' } : null;
+    }
+
+    if (isContinuous24hInstrument(up)) {
+      const comm = cachedTickBase?.commodities?.[up] ?? cachedTickBase?.commodities?.[up.replace('=F', '')];
+      if (comm && comm.priceUsd > 0) {
+        return {
+          close: comm.priceUsd,
+          high: comm.high24hUsd,
+          low: comm.low24hUsd,
+          source: 'Live Commodities Feed',
+        };
+      }
+      return null;
+    }
+
+    const intlQuote = await providerManager.fetchTradingViewIntlTicker(up).catch(() => null);
+    if (intlQuote && intlQuote.close > 0) {
+      return {
+        close: intlQuote.close,
+        open: intlQuote.open,
+        high: intlQuote.high,
+        low: intlQuote.low,
+        volume: intlQuote.volume,
+        source: 'TradingView Global Live',
+      };
+    }
+
+    const tickEq = cachedTickBase?.equities?.[up];
+    if (tickEq && tickEq.close > 0) {
+      return { close: tickEq.close, volume: tickEq.volume, source: 'TradingView Global Live' };
+    }
+    return null;
+  };
+
   const resolveSymbolBars = async (
     symbol: string,
     tf: '1d' | '1w' | '1m' | '1h',
   ): Promise<NormalizedBar[] | null> => {
+    const region = inferRegionFromSymbol(symbol);
+    const continuous24h = isContinuous24hInstrument(symbol);
     const localKey = `${symbol}:${tf}`;
-    let bars = archive.barsByKey.get(localKey) ?? null;
+    let archiveBars = archive.barsByKey.get(localKey) ?? null;
 
-    if (!bars) {
-      bars = await providerManager.fetchYahooEgxBars(symbol, tf);
-    }
-
-    if (!bars && symbol.includes(':')) {
-      try {
-        bars = await providerManager.fetchDataCedarBars(symbol, tf);
-      } catch {
-        bars = null;
+    if (!archiveBars && (tf === '1w' || tf === '1m')) {
+      const dailyArchive = archive.barsByKey.get(`${symbol}:1d`);
+      if (dailyArchive && dailyArchive.length > 0) {
+        archiveBars = aggregateDailyBars(dailyArchive, tf);
       }
     }
 
-    if (!bars && symbol.endsWith('.EGX')) {
-      const snap = archive.stockMap.get(symbol);
-      try {
-        bars = await providerManager.fetchDataCedarBars(symbol, tf, snap?.name);
-      } catch {
-        bars = null;
+    const [yahooRaw, liveQuote] = await Promise.all([
+      providerManager.fetchYahooEgxBars(symbol, tf).catch(() => null),
+      resolveLiveSessionQuote(symbol).catch(() => null),
+    ]);
+
+    let upstreamBars = yahooRaw;
+
+    // Indices like ^CASE30 return only 1 daily bar from Yahoo 1d, whereas 1h returns full 1-month intraday sessions.
+    if (tf !== '1h' && (!upstreamBars || upstreamBars.length < 3)) {
+      const yhHourly = await providerManager.fetchYahooEgxBars(symbol, '1h').catch(() => null);
+      if (yhHourly && yhHourly.length > 0) {
+        const rolledDaily = aggregateIntradayToDailyBars(
+          yhHourly,
+          getRegionTimeZone(region),
+          `Yahoo Finance (${symbol})`,
+        );
+        const aggregated = tf === '1w' || tf === '1m' ? aggregateDailyBars(rolledDaily, tf) : rolledDaily;
+        upstreamBars = mergeHistoricalAndLiveBars(upstreamBars, aggregated, tf);
       }
     }
 
-    // Quote-anchored fallback ONLY when Yahoo 404s on an international ticker (e.g. FAB.ADX)
+    if ((!upstreamBars || upstreamBars.length === 0) && (!archiveBars || archiveBars.length === 0)) {
+      if (symbol.includes(':')) {
+        try {
+          upstreamBars = await providerManager.fetchDataCedarBars(symbol, tf);
+        } catch {
+          upstreamBars = null;
+        }
+      } else if (symbol.endsWith('.EGX')) {
+        const snap = archive.stockMap.get(symbol);
+        try {
+          upstreamBars = await providerManager.fetchDataCedarBars(symbol, tf, snap?.name);
+        } catch {
+          upstreamBars = null;
+        }
+      }
+    }
+
+    let bars = mergeHistoricalAndLiveBars(archiveBars, upstreamBars, tf);
+
+    // Quote-anchored fallback ONLY when Yahoo & DataCedar return nothing on an international ticker
     if (!bars && !symbol.endsWith('.EGX')) {
       const tvQuote = await providerManager.fetchTradingViewIntlTicker(symbol).catch(() => null);
       if (tvQuote && tvQuote.close > 0) {
@@ -156,19 +279,12 @@ async function startServer() {
           });
           price = close;
         }
-        synth.push({
-          date: new Date(now).toISOString().slice(0, 10),
-          timestamp: now,
-          open: tvQuote.open > 0 ? tvQuote.open : tvQuote.close,
-          high: tvQuote.high > 0 ? tvQuote.high : tvQuote.close,
-          low: tvQuote.low > 0 ? tvQuote.low : tvQuote.close,
-          close: tvQuote.close,
-          adjustedClose: tvQuote.close,
-          volume: Math.round(tvQuote.volume || 500000),
-          source: 'TradingView Live Quote Anchor',
-        });
         bars = synth;
       }
+    }
+
+    if (bars && bars.length > 0 && liveQuote) {
+      bars = upsertLiveSessionBar(bars, liveQuote, tf, region, new Date(), continuous24h);
     }
 
     return bars && bars.length > 0 ? bars : null;
@@ -456,21 +572,27 @@ async function startServer() {
     });
   });
 
-  // Overview Summary with EGX0 Feed Integration & Logos
+  // Overview Summary with Live TradingView + Yahoo Bar Merge & EGX0 Feed Integration
   app.get('/api/market/overview', async (_req, res) => {
     providerManager.recordLocalHit();
-    const egx30Bars = archive.barsByKey.get('EGX30.INDX:1d') ?? [];
     const shariahBars = archive.barsByKey.get('SHARIAH.INDX:1m') ?? [];
 
-    const [egx0Feed, enrichedUniverse] = await Promise.all([
+    const [egx0Feed, enrichedUniverse, resolvedEgx30] = await Promise.all([
       egx0Manager.getFeed().catch(() => null),
       getEnrichedUniverse(),
+      resolveSymbolBars('EGX30.INDX', '1d').catch(() => null),
     ]);
+    const egx30Bars = resolvedEgx30 ?? archive.barsByKey.get('EGX30.INDX:1d') ?? [];
+    const latestLiveDate =
+      egx30Bars[egx30Bars.length - 1]?.date ??
+      enrichedUniverse[0]?.date ??
+      getLatestTradingSessionDate('EGX');
+    const egx0IsCurrent = Boolean(egx0Feed && egx0Feed.lastUpdated >= latestLiveDate);
 
     const active = enrichedUniverse.filter((s) => s.volume > 0);
-    const advancers = egx0Feed ? egx0Feed.breadth.advancers : active.filter((s) => s.changePercent > 0).length;
-    const decliners = egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
-    const unchanged = egx0Feed ? egx0Feed.breadth.unchanged : enrichedUniverse.length - advancers - decliners;
+    const advancers = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.advancers : active.filter((s) => s.changePercent > 0).length;
+    const decliners = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
+    const unchanged = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.unchanged : Math.max(0, enrichedUniverse.length - advancers - decliners);
     const totalTurnoverEGP = enrichedUniverse.reduce((a, s) => a + s.dollarVolume, 0);
 
     const topGainers = [...active].sort((a, b) => b.changePercent - a.changePercent).slice(0, 8);
@@ -484,8 +606,8 @@ async function startServer() {
     const liveEvents = detectMarketEvents(enrichedUniverse, egx0Feed);
 
     const payload: MarketOverviewPayload = {
-      asOfDate: egx0Feed?.lastUpdated ?? archive.stocks[0]?.date ?? '2026-12-03',
-      usdEgpRate: egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
+      asOfDate: latestLiveDate,
+      usdEgpRate: cachedTickBase?.fx?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
       totalStocks: enrichedUniverse.length,
       advancers,
       decliners,
@@ -578,32 +700,39 @@ async function startServer() {
   // Daily EGX Session Schedule, Reports & Conclusion
   app.get('/api/market/session-report', async (_req, res) => {
     const schedule = providerManager.computeEgxSessionSchedule();
-    const egx0Feed = await egx0Manager.getFeed().catch(() => null);
-    const egx30Bars = archive.barsByKey.get('EGX30.INDX:1d') ?? [];
+    const [egx0Feed, enrichedUniverse, resolvedEgx30] = await Promise.all([
+      egx0Manager.getFeed().catch(() => null),
+      getEnrichedUniverse(),
+      resolveSymbolBars('EGX30.INDX', '1d').catch(() => null),
+    ]);
+    const egx30Bars = resolvedEgx30 ?? archive.barsByKey.get('EGX30.INDX:1d') ?? [];
     const lastIdx = egx30Bars[egx30Bars.length - 1];
     const prevIdx = egx30Bars[egx30Bars.length - 2];
+    const asOfDate = lastIdx?.date ?? enrichedUniverse[0]?.date ?? getLatestTradingSessionDate('EGX');
+    const egx0IsCurrent = Boolean(egx0Feed && egx0Feed.lastUpdated >= asOfDate);
     const idxPct =
-      egx0Feed?.indices[0]?.dayPct ??
-      (lastIdx && prevIdx && prevIdx.close > 0
-        ? Number((((lastIdx.close - prevIdx.close) / prevIdx.close) * 100).toFixed(2))
-        : 0);
+      egx0IsCurrent && egx0Feed?.indices[0]
+        ? egx0Feed.indices[0].dayPct
+        : lastIdx && prevIdx && prevIdx.close > 0
+          ? Number((((lastIdx.close - prevIdx.close) / prevIdx.close) * 100).toFixed(2))
+          : 0;
 
-    const active = archive.stocks.filter((s) => s.volume > 0);
-    const advancers = egx0Feed ? egx0Feed.breadth.advancers : active.filter((s) => s.changePercent > 0).length;
-    const decliners = egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
-    const totalTurnoverEGP = archive.stocks.reduce((a, s) => a + s.dollarVolume, 0);
+    const active = enrichedUniverse.filter((s) => s.volume > 0);
+    const advancers = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.advancers : active.filter((s) => s.changePercent > 0).length;
+    const decliners = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
+    const totalTurnoverEGP = enrichedUniverse.reduce((a, s) => a + s.dollarVolume, 0);
 
     const payload = buildDailySessionReportPayload({
       schedule,
-      asOfDate: egx0Feed?.lastUpdated ?? archive.stocks[0]?.date ?? '2026-12-03',
+      asOfDate,
       egx30DayPct: idxPct,
-      egx30Close: egx0Feed?.indices[0]?.close ?? lastIdx?.close ?? null,
+      egx30Close: (egx0IsCurrent ? egx0Feed?.indices[0]?.close : null) ?? lastIdx?.close ?? null,
       advancers,
       decliners,
       totalTurnoverEGP,
-      usdEgp: egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
+      usdEgp: cachedTickBase?.fx?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
       sectors: archive.sectors,
-      stocks: archive.stocks,
+      stocks: enrichedUniverse,
       egx0Feed,
     });
     res.json(payload);
@@ -1024,7 +1153,7 @@ async function startServer() {
       indicators,
       structure,
       returnStats,
-      source: sliced[0]?.source ?? 'Local Verified Archive',
+      source: sliced[sliced.length - 1]?.source ?? sliced[0]?.source ?? 'Local Verified Archive',
     });
   });
 
@@ -1258,7 +1387,6 @@ STRICT GROUNDING RULES:
   // WebSocket live 1-second telemetry & market event stream
   const wss = new WebSocketServer({ server, path: '/ws/market' });
 
-  let cachedTickBase: LiveTickFrame | null = null;
   const refreshLiveTickBase = async () => {
     try {
       const nowDate = new Date();
@@ -1288,12 +1416,12 @@ STRICT GROUNDING RULES:
         isInitial || marketOpenMap.JP ? providerManager.fetchRegionalLiveMarketSnapshot('JP', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.IN ? providerManager.fetchRegionalLiveMarketSnapshot('IN', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.UK ? providerManager.fetchRegionalLiveMarketSnapshot('UK', 45).catch(() => null) : Promise.resolve(null),
-        isInitial || marketOpenMap.EGX ? providerManager.fetchTradingViewEgxSession(30).catch(() => null) : Promise.resolve(null),
+        isInitial || marketOpenMap.EGX ? providerManager.fetchTradingViewEgxSession(320).catch(() => null) : Promise.resolve(null),
       ]);
 
       const eqMap: LiveTickFrame['equities'] = { ...(cachedTickBase?.equities ?? {}) };
       if (isInitial || marketOpenMap.EGX) {
-        for (const s of archive.stocks.slice(0, 30)) {
+        for (const s of archive.stocks.slice(0, 60)) {
           eqMap[s.symbol] = mergeLiveQuoteIfMarketOpen(
             eqMap[s.symbol] ?? { close: s.close, changePercent: s.changePercent, volume: s.volume },
             { close: s.close, changePercent: s.changePercent, volume: s.volume },
@@ -1301,7 +1429,7 @@ STRICT GROUNDING RULES:
           );
         }
         if (egxTv) {
-          for (const r of egxTv.rows.slice(0, 30)) {
+          for (const r of egxTv.rows) {
             eqMap[r.symbol] = { close: r.close, changePercent: r.changePercent, volume: r.volume };
           }
         }

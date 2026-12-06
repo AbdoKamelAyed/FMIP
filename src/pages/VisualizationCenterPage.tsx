@@ -5,6 +5,7 @@ import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { MarketSectorsHeatmap } from '../components/visualizations/MarketSectorsHeatmap.tsx';
 import { CustomVizStudio } from '../components/visualizations/CustomVizStudio.tsx';
 import { pearsonCorrelation } from '../engines/statisticalAnalysis.ts';
+import { apiFetchJson } from '../utils/apiClient.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
 type VizFilter = 'ALL' | 'CUSTOM_STUDIO' | 'SECTORS' | 'HEATMAPS' | 'FLOWS' | 'MULTIFACTOR';
@@ -21,10 +22,10 @@ export const VisualizationCenterPage: React.FC = () => {
   useEffect(() => {
     let active = true;
     Promise.all([
-      fetch('/api/market/bars?symbol=EGX30.INDX&timeframe=1m&limit=200').then((r) => r.json()),
-      fetch('/api/market/bars?symbol=SHARIAH.INDX&timeframe=1m&limit=200').then((r) => r.json()),
-      fetch('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=200').then((r) => r.json()),
-      fetch('/api/market/bars?symbol=COMI.EGX&timeframe=1d&limit=1500').then((r) => r.json()),
+      apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=EGX30.INDX&timeframe=1m&limit=200'),
+      apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=SHARIAH.INDX&timeframe=1m&limit=200'),
+      apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=USDEGP.FOREX&timeframe=1m&limit=200'),
+      apiFetchJson<{ bars?: NormalizedBar[] }>('/api/market/bars?symbol=COMI.EGX&timeframe=1d&limit=1500'),
     ])
       .then(([e30, sha, fx, comi]) => {
         if (!active) return;

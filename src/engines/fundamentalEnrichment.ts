@@ -1,3 +1,4 @@
+import { getLatestTradingSessionDate } from './barMerger.ts';
 import type {
   DividendEvent,
   StockSnapshot,
@@ -14,7 +15,7 @@ export interface YahooFundamentalRecord {
 
 /**
  * Pure valuation & dividend enrichment helper combining:
- * 1. Live TradingView Egypt Scanner ratios (price_earnings_ttm/fy, EPS, Net Income, dividends_yield_current/dps)
+ * 1. Live TradingView Egypt Scanner quotes & ratios (close, OHLCV, P/E, EPS, Net Income, dividend yield)
  * 2. Yahoo Finance .CA batch quote fundamentals (trailingPE, epsTrailingTwelveMonths, trailingAnnualDividendRate)
  * 3. Local verified EGX snapshot & corporate dividend calendar (EGX_calendar_dividends)
  */
@@ -29,6 +30,7 @@ export function enrichStocksWithFundamentals(
     const code = row.code.trim().toUpperCase();
     if (code) tvByCode.set(code, row);
   }
+  const latestEgxSessionDate = getLatestTradingSessionDate('EGX');
 
   // Index latest verified dividend event per symbol/code from local EGX calendar
   const latestDivByCode = new Map<string, DividendEvent>();
@@ -47,7 +49,36 @@ export function enrichStocksWithFundamentals(
     const yh = yahooByCode[code];
     const calDiv = latestDivByCode.get(code);
 
-    const effectiveClose = tv && tv.close > 0 ? tv.close : s.close;
+    const hasLiveTvPrice = Boolean(tv && Number.isFinite(tv.close) && tv.close > 0);
+    const effectiveClose = hasLiveTvPrice ? tv!.close : s.close;
+    const effectiveOpen = hasLiveTvPrice && tv!.open > 0 ? tv!.open : s.open;
+    const effectiveHigh = hasLiveTvPrice
+      ? Math.max(tv!.high > 0 ? tv!.high : effectiveClose, effectiveOpen, effectiveClose)
+      : s.high;
+    const effectiveLow = hasLiveTvPrice
+      ? Math.min(tv!.low > 0 ? tv!.low : effectiveClose, effectiveOpen, effectiveClose)
+      : s.low;
+    const effectiveVolume = hasLiveTvPrice && tv!.volume > 0 ? Math.round(tv!.volume) : s.volume;
+    const effectiveTurnover =
+      hasLiveTvPrice && tv!.turnover > 0
+        ? Math.round(tv!.turnover)
+        : hasLiveTvPrice && effectiveVolume > 0
+          ? Math.round(effectiveClose * effectiveVolume)
+          : s.dollarVolume;
+    const effectiveChangePct =
+      hasLiveTvPrice && Number.isFinite(tv!.changePercent)
+        ? Number(tv!.changePercent.toFixed(2))
+        : s.changePercent;
+    const effectiveChangeAbs =
+      hasLiveTvPrice && Number.isFinite(tv!.changeAbs)
+        ? Number(tv!.changeAbs.toFixed(4))
+        : s.change;
+    const derivedPrev =
+      hasLiveTvPrice && effectiveClose - effectiveChangeAbs > 0
+        ? Number((effectiveClose - effectiveChangeAbs).toFixed(4))
+        : s.previousClose;
+    const effectiveDate =
+      hasLiveTvPrice && latestEgxSessionDate >= s.date ? latestEgxSessionDate : s.date;
 
     const marketCap =
       tv?.marketCap !== null && tv?.marketCap !== undefined && Number.isFinite(tv.marketCap) && tv.marketCap > 0
@@ -114,6 +145,22 @@ export function enrichStocksWithFundamentals(
 
     return {
       ...s,
+      date: effectiveDate,
+      open: effectiveOpen,
+      high: effectiveHigh,
+      low: effectiveLow,
+      close: effectiveClose,
+      previousClose: derivedPrev,
+      change: effectiveChangeAbs,
+      changePercent: effectiveChangePct,
+      change5dPercent:
+        tv?.perfWeek !== null && tv?.perfWeek !== undefined && Number.isFinite(tv.perfWeek)
+          ? Number(tv.perfWeek.toFixed(2))
+          : s.change5dPercent,
+      volume: effectiveVolume,
+      dollarVolume: effectiveTurnover,
+      high52w: s.high52w !== null && s.high52w > 0 ? Math.max(s.high52w, effectiveHigh) : effectiveHigh,
+      low52w: s.low52w !== null && s.low52w > 0 ? Math.min(s.low52w, effectiveLow) : effectiveLow,
       logoid,
       marketCap,
       eps,
