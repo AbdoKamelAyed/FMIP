@@ -5,8 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
+    base: command === 'build' ? '/FMIP/' : '/',
     plugins: [
       react(),
       tailwindcss(),
