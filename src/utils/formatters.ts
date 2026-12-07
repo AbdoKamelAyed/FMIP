@@ -5,21 +5,21 @@ export const FX_PER_USD: Record<string, number> = {
   EGP: 54.07,
   SAR: 3.75,
   AED: 3.6725,
-  CNY: 7.24,
-  HKD: 7.78,
-  INR: 84.85,
   EUR: 0.92,
+  GBP: 0.79,
+  JPY: 154.5,
+  CNY: 7.24,
+  INR: 84.85,
+  HKD: 7.78,
 };
 
 export function convertCurrency(
   amountInEgp: number,
-  currency: DisplayCurrency,
-  usdEgpRate: number,
+  currency: DisplayCurrency = 'EGP',
+  usdEgpRate = 54.07,
 ): number {
-  if (currency === 'USD' && usdEgpRate > 0) {
-    return amountInEgp / usdEgpRate;
-  }
-  return amountInEgp;
+  if (currency === 'EGP') return amountInEgp;
+  return convertBetweenCurrencies(amountInEgp, 'EGP', currency, usdEgpRate);
 }
 
 export function convertBetweenCurrencies(
@@ -59,15 +59,13 @@ export function formatRegionalPrice(
 ): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   const nat = (nativeCurrency || 'EGP').toUpperCase();
-  // For EGX stocks, honor EGP/USD toggle; for non-EGX regional stocks (SAR, AED, CNY, INR, HKD, USD),
-  // convert to USD when displayCurrency === 'USD', or show native exchange currency if EGP isn't requested explicitly
-  const target = nat === 'EGP' ? displayCurrency : displayCurrency === 'USD' ? 'USD' : nat;
+  const target = (displayCurrency || 'EGP').toUpperCase();
   const v = convertBetweenCurrencies(val, nat, target, usdEgpRate);
   const formatted = v.toLocaleString('en-US', {
     minimumFractionDigits: v < 10 ? 2 : 2,
     maximumFractionDigits: v < 10 ? 3 : 2,
   });
-  return nat === 'EGP' ? formatted : `${formatted} ${target}`;
+  return `${formatted} ${target}`;
 }
 
 export function formatCompactNumber(
@@ -76,7 +74,7 @@ export function formatCompactNumber(
   usdEgpRate = 54.07,
 ): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';
-  const v = currency === 'USD' && usdEgpRate > 0 ? val / usdEgpRate : val;
+  const v = currency && currency !== 'EGP' ? convertCurrency(val, currency, usdEgpRate) : val;
   const abs = Math.abs(v);
   const sign = v < 0 ? '-' : '';
   if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)}T`;
@@ -94,9 +92,9 @@ export function formatRegionalCompact(
 ): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   const nat = (nativeCurrency || 'EGP').toUpperCase();
-  const target = nat === 'EGP' ? displayCurrency : displayCurrency === 'USD' ? 'USD' : nat;
+  const target = (displayCurrency || 'EGP').toUpperCase();
   const v = convertBetweenCurrencies(val, nat, target, usdEgpRate);
-  return `${formatCompactNumber(v)} ${nat === 'EGP' ? displayCurrency : target}`;
+  return `${formatCompactNumber(v)} ${target}`;
 }
 
 export function formatSignedPct(val: number | null | undefined): string {

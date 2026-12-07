@@ -3,7 +3,7 @@
 
 @layer base {
   :root {
-    --font-sans: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Tajawal', 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
     --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -24,7 +24,7 @@
   }
 
   html[dir="rtl"] body {
-    font-family: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
+    font-family: 'Tajawal', 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
   }
 
   .tabular-nums {

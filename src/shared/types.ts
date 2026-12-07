@@ -3,7 +3,7 @@
 export type LanguageCode = 'en' | 'ar';
 export type ThemeMode = 'dark' | 'light';
 export type ViewMode = 'executive' | 'research';
-export type DisplayCurrency = 'EGP' | 'USD';
+export type DisplayCurrency = 'EGP' | 'USD' | 'SAR' | 'AED' | 'EUR' | 'GBP' | 'JPY' | 'CNY' | 'INR' | 'HKD';
 export type UniverseFilter = 'ALL' | 'EGX30' | 'EGX70' | 'SHARIAH' | 'HIGH_DIV' | 'INFLATION_HEDGE';
 export type MarketRegion = 'EGX' | 'US' | 'SA' | 'UAE' | 'CN' | 'HK' | 'JP' | 'IN' | 'UK';
 

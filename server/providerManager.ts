@@ -823,11 +823,32 @@ export class ProviderManager {
           const gdeltReachable =
             tasks[gdeltIdx]?.status === 'fulfilled' && tasks[gdeltIdx].value.length > 0;
 
-          let filteredArticles = collected;
+          const REGION_POSITIVE_KEYWORDS: Record<MarketRegion, string[]> = {
+            EGX: ['egypt', 'egx', 'cairo', 'cbe', 'egp', 'مصر', 'البورصة', 'القاهرة', 'المركزي', 'comi', 'tmgh'],
+            US: ['wall street', 's&p', 'nasdaq', 'nyse', 'fed', 'treasury', 'dow', 'us', 'u.s.', 'america', 'sec', 'dollar'],
+            SA: ['saudi', 'tadawul', 'tasi', 'aramco', 'sama', 'riyadh', 'sar', 'المملكة', 'السعودية', 'تداول', 'أرامكو', 'ساما'],
+            UAE: ['uae', 'dubai', 'abu dhabi', 'dfm', 'adx', 'emaar', 'adnoc', 'dirham', 'الإمارات', 'دبي', 'أبوظبي'],
+            CN: ['china', 'shanghai', 'shenzhen', 'pboc', 'csi', 'yuan', 'beijing', 'الصين', 'شنغهاي', 'بكين'],
+            HK: ['hong kong', 'hkex', 'hang seng', 'hkma', 'hkd', 'هونغ كونغ', 'هونج كونج'],
+            JP: ['japan', 'tokyo', 'nikkei', 'topix', 'boj', 'yen', 'اليابان', 'طوكيو', 'ين'],
+            IN: ['india', 'nifty', 'sensex', 'nse', 'bse', 'rbi', 'rupee', 'mumbai', 'الهند', 'روبية'],
+            UK: ['london', 'lse', 'ftse', 'bank of england', 'boe', 'pound', 'uk', 'britain', 'بريطانيا', 'لندن'],
+          };
+
+          const posKeywords = REGION_POSITIVE_KEYWORDS[region] ?? [];
+          const cleanRegional = collected.filter((a) => {
+            // Keep direct trusted local and regulatory feeds always
+            if (a.sourceCategory === 'government') return true;
+            if (a.dataSource.includes(region) || a.relatedSymbols.length > 0) return true;
+            const text = `${a.title} ${a.summary ?? ''}`.toLowerCase();
+            return posKeywords.some((k) => text.includes(k));
+          });
+
+          let filteredArticles = cleanRegional.length > 0 ? cleanRegional : collected;
           if (!isDefaultQuery) {
             const qLower = rawQuery.toLowerCase();
             const qTokens = qLower.split(/\s+/).filter((t) => t.length >= 2 && t !== 'or' && t !== 'and');
-            const matched = collected.filter((a) => {
+            const matched = filteredArticles.filter((a) => {
               const hay = `${a.title} ${a.summary ?? ''} ${a.relatedSymbols.join(' ')} ${a.relatedSector}`.toLowerCase();
               return (
                 a.dataSource.startsWith('Google News') ||

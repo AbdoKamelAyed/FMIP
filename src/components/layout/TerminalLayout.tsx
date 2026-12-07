@@ -654,9 +654,9 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         </div>
 
         {/* Live Multi-Market 1-Second Telemetry, Status & Commodity Ribbon */}
-        <div className="bg-slate-100/80 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-2.5 sm:px-3 py-1.5 text-[11px] flex flex-wrap sm:flex-nowrap items-center sm:overflow-x-auto no-scrollbar gap-x-2.5 gap-y-1 xl:gap-3.5 shrink-0 select-none w-full max-w-full">
+        <div className="bg-slate-100/90 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-3 py-2 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-x-3 shrink-0 select-none w-full max-w-full">
           {/* Active Market Local Clock (1s Live) & Open/Closed Status */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 font-mono">
+          <div className="flex items-center gap-2 shrink-0 font-mono">
             <Clock className={`w-3.5 h-3.5 shrink-0 ${activeSchedule.isOpen ? 'text-emerald-500 animate-pulse' : 'text-amber-500'}`} />
             <span className="font-semibold text-slate-700 dark:text-slate-300">
               {activeProfile?.flag} {activeSchedule.timezoneShort}:
@@ -677,7 +677,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             </span>
           </div>
 
-          <div className="h-3 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
 
           {/* Active Region Benchmark Index (1s Live Tick) */}
           <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
@@ -707,7 +707,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             })()}
           </div>
 
-          <div className="h-3 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
 
           {/* Live Spot Gold & Egypt 21K (Frozen on Weekends) */}
           <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
@@ -723,7 +723,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                 FROZEN
               </span>
             )}
-            <span className="hidden 2xl:inline text-slate-500 dark:text-slate-400">
+            <span className="hidden xl:inline text-slate-500 dark:text-slate-400">
               (21K:{' '}
               {Math.round(
                 (liveTicks?.commodities['gold-21k-eg']?.priceUsd ?? 76.3) *
@@ -733,29 +733,19 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             </span>
           </div>
 
-          <div className="h-3 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
 
           {/* Live FX Cross (1s Live Tick) */}
-          <div className="flex items-center gap-2.5 shrink-0 font-mono tabular-nums">
+          <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
             <div className="flex items-center gap-1">
               <span className="text-slate-500 dark:text-slate-400">USD/EGP:</span>
               <span className="font-bold text-slate-900 dark:text-white">
                 {(liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07).toFixed(3)}
               </span>
             </div>
-            {marketRegion !== 'EGX' && marketRegion !== 'US' && (
-              <div className="hidden lg:flex items-center gap-1">
-                <span className="text-slate-500 dark:text-slate-400">
-                  USD/{activeProfile?.currencyCode}:
-                </span>
-                <span className="font-bold text-slate-900 dark:text-white">
-                  {regionSnapshot?.rateToUsd ?? activeProfile?.rateToUsd}
-                </span>
-              </div>
-            )}
           </div>
 
-          <div className="ms-auto shrink-0 flex items-center gap-2">
+          <div className="ms-auto shrink-0 flex items-center gap-2.5 ps-2">
             <NavLink
               to="/markets"
               className="text-sky-600 dark:text-sky-400 hover:underline font-medium inline-flex items-center gap-1"
