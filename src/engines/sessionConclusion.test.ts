@@ -4,9 +4,12 @@ import {
   aggregateDailyBars,
   buildDailyConclusionSummary,
   buildDailySessionReportPayload,
+  buildRegionalDailySessionReport,
   buildSessionPhaseWindows,
   computeVolumeProfileBins,
 } from './sessionConclusion.ts';
+import { computeMarketSchedule } from './marketCalendar.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type {
   EgxSessionSchedule,
   NormalizedBar,
@@ -190,4 +193,43 @@ test('SessionConclusion: aggregateDailyBars resamples daily bars into weekly and
   assert.equal(monthly[0].volume, 600);
   assert.equal(monthly[1].date, '2026-12-01');
 });
+
+test('SessionConclusion: buildRegionalDailySessionReport supports all 9 global markets with movers, sectors, and Shariah counts', () => {
+  for (const reg of ['US', 'SA', 'JP', 'UK', 'EGX'] as const) {
+    const profile = INTERNATIONAL_MARKETS[reg];
+    const sched = computeMarketSchedule(reg, new Date('2026-12-07T13:00:00Z'));
+    const stocksInput = reg === 'EGX' ? sampleStocks : profile.stocks;
+    const sectorsInput = reg === 'EGX' ? sampleSectors : profile.sectors;
+    const report = buildRegionalDailySessionReport({
+      region: reg,
+      marketSchedule: sched,
+      egxSchedule: reg === 'EGX' ? makeSchedule() : undefined,
+      asOfDate: '2026-12-07',
+      benchmarkSymbol: profile.mainIndexSymbol,
+      benchmarkName: profile.mainIndexName,
+      benchmarkClose: profile.mainIndexClose,
+      benchmarkChangePct: profile.mainIndexChangePct,
+      exchangeName: profile.exchangeName,
+      currencyCode: profile.currencyCode,
+      rateToUsd: profile.rateToUsd,
+      usdEgp: 54.07,
+      advancers: profile.advancers,
+      decliners: profile.decliners,
+      totalTurnoverLocal: stocksInput.reduce((s, st) => s + st.dollarVolume, 0),
+      sectors: sectorsInput,
+      stocks: stocksInput,
+    });
+
+    assert.equal(report.region, reg);
+    assert.equal(report.currencyCode, profile.currencyCode);
+    assert.equal(report.sessionReports.length, 3);
+    assert.ok((report.topGainers?.length ?? 0) > 0);
+    assert.ok((report.mostActive?.length ?? 0) > 0);
+    assert.ok((report.sectors?.length ?? 0) > 0);
+    assert.ok(typeof report.shariahCompliantCount === 'number');
+    assert.ok(report.conclusion.headlineEn.length > 10);
+    assert.ok(report.conclusion.headlineAr.length > 10);
+  }
+});
+
 

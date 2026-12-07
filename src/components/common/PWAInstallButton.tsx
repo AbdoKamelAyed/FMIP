@@ -59,9 +59,11 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           <div className="relative w-full max-w-md bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-5 space-y-4 text-slate-800 dark:text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-600 flex items-center justify-center text-white font-black text-xs">
-                  FMIP
-                </div>
+                <img
+                  src={`${import.meta.env.BASE_URL || '/'}icon.svg`}
+                  alt="FMIP icon"
+                  className="w-9 h-9 rounded-lg shadow-sm border border-sky-500/30 shrink-0"
+                />
                 <div>
                   <h3 className="text-sm font-bold">
                     {isAr ? 'تثبيت منصة FMIP كتطبيق أصلي' : 'Install FMIP as Native App'}
@@ -160,7 +162,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1 font-mono">
                 <HelpCircle className="w-3 h-3 text-sky-400" />
-                <span>PWA Manifest v2.4</span>
+                <span>PWA Manifest v2.5</span>
               </span>
               <button
                 type="button"

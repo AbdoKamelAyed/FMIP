@@ -19,7 +19,7 @@ import { computeDescriptiveStats, computeLogReturns } from './src/engines/statis
 import { runForecastPipeline, type ForecastModelType } from './src/engines/forecastingEngine.ts';
 import {
   aggregateDailyBars,
-  buildDailySessionReportPayload,
+  buildRegionalDailySessionReport,
   computeVolumeProfileBins,
 } from './src/engines/sessionConclusion.ts';
 import {
@@ -697,9 +697,48 @@ async function startServer() {
     }
   });
 
-  // Daily EGX Session Schedule, Reports & Conclusion
-  app.get('/api/market/session-report', async (_req, res) => {
+  // Daily Multi-Market Session Schedule, Reports & Conclusion (All 9 Markets)
+  app.get('/api/market/session-report', async (req, res) => {
+    const rawRegion = String(req.query.region ?? 'EGX').toUpperCase() as MarketRegion;
+    const region: MarketRegion = INTERNATIONAL_MARKETS[rawRegion] ? rawRegion : 'EGX';
+    const profile = INTERNATIONAL_MARKETS[region];
+    const usdEgpNow = cachedTickBase?.fx?.usdEgp ?? usdEgpMacro;
+
+    if (region !== 'EGX') {
+      const snap = await providerManager
+        .fetchRegionalLiveMarketSnapshot(region, 80)
+        .catch(() => null);
+      const marketSchedule = snap?.schedule ?? computeMarketSchedule(region, new Date());
+      const stocks = snap?.stocks?.length ? snap.stocks : profile.stocks;
+      const sectors = snap?.sectors?.length ? snap.sectors : profile.sectors;
+      const totalTurnoverLocal = stocks.reduce((sum, st) => sum + (st.dollarVolume ?? 0), 0);
+      const advancers = snap?.advancers ?? stocks.filter((s) => s.changePercent > 0).length;
+      const decliners = snap?.decliners ?? stocks.filter((s) => s.changePercent < 0).length;
+
+      const payload = buildRegionalDailySessionReport({
+        region,
+        marketSchedule,
+        asOfDate: snap?.asOfDate ?? getLatestTradingSessionDate(region),
+        benchmarkSymbol: snap?.mainIndexSymbol ?? profile.mainIndexSymbol,
+        benchmarkName: snap?.mainIndexName ?? profile.mainIndexName,
+        benchmarkClose: snap?.mainIndexClose ?? profile.mainIndexClose,
+        benchmarkChangePct: snap?.mainIndexChangePct ?? profile.mainIndexChangePct,
+        exchangeName: profile.exchangeName,
+        currencyCode: snap?.currencyCode ?? profile.currencyCode,
+        rateToUsd: snap?.rateToUsd ?? profile.rateToUsd,
+        usdEgp: usdEgpNow,
+        advancers,
+        decliners,
+        totalTurnoverLocal,
+        sectors,
+        stocks,
+      });
+      res.json(payload);
+      return;
+    }
+
     const schedule = providerManager.computeEgxSessionSchedule();
+    const marketSchedule = computeMarketSchedule('EGX', new Date());
     const [egx0Feed, enrichedUniverse, resolvedEgx30] = await Promise.all([
       egx0Manager.getFeed().catch(() => null),
       getEnrichedUniverse(),
@@ -722,15 +761,22 @@ async function startServer() {
     const decliners = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
     const totalTurnoverEGP = enrichedUniverse.reduce((a, s) => a + s.dollarVolume, 0);
 
-    const payload = buildDailySessionReportPayload({
-      schedule,
+    const payload = buildRegionalDailySessionReport({
+      region: 'EGX',
+      marketSchedule,
+      egxSchedule: schedule,
       asOfDate,
-      egx30DayPct: idxPct,
-      egx30Close: (egx0IsCurrent ? egx0Feed?.indices[0]?.close : null) ?? lastIdx?.close ?? null,
+      benchmarkSymbol: 'EGX30.INDX',
+      benchmarkName: 'EGX 30',
+      benchmarkClose: (egx0IsCurrent ? egx0Feed?.indices[0]?.close : null) ?? lastIdx?.close ?? null,
+      benchmarkChangePct: idxPct,
+      exchangeName: profile.exchangeName,
+      currencyCode: 'EGP',
+      rateToUsd: usdEgpNow,
+      usdEgp: egx0Feed?.fxAndGold.usdEgp ?? usdEgpNow,
       advancers,
       decliners,
-      totalTurnoverEGP,
-      usdEgp: cachedTickBase?.fx?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
+      totalTurnoverLocal: totalTurnoverEGP,
       sectors: archive.sectors,
       stocks: enrichedUniverse,
       egx0Feed,
@@ -1094,21 +1140,41 @@ async function startServer() {
     res.json(payload);
   });
 
-  // Hardened Company SVG Logo Proxy (allowlisted TradingView logoid CDN only)
+  // Hardened Company SVG Logo Proxy (TradingView logoid CDN + live code fallback + clean SVG monogram)
   app.get('/api/market/logo', async (req, res) => {
     const id = String(req.query.id ?? '').trim();
+    const rawCode = String(req.query.code ?? '').trim().toUpperCase();
+    const safeCode = /^[A-Z0-9._\-]{1,16}$/.test(rawCode) ? rawCode : '';
     if (!/^[a-z0-9][a-z0-9\-\/]{0,96}$/.test(id)) {
       res.status(400).end();
       return;
     }
-    const svg = await providerManager.fetchTradingViewLogoSvg(id);
+    let svg = await providerManager.fetchTradingViewLogoSvg(id);
+    if (!svg && safeCode) {
+      const egxLogoMap = await providerManager.getEgxLogoMap().catch(() => ({} as Record<string, string>));
+      const mappedId = egxLogoMap[safeCode];
+      if (mappedId && mappedId !== id) {
+        svg = await providerManager.fetchTradingViewLogoSvg(mappedId);
+      }
+    }
     if (!svg) {
-      res.status(404).end();
-      return;
+      const label = (safeCode || id).replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'EQ';
+      let hash = 0;
+      for (let i = 0; i < label.length; i++) hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
+      const palettes = [
+        ['#0284c7', '#1e3a8a'],
+        ['#059669', '#064e3b'],
+        ['#7c3aed', '#3b0764'],
+        ['#d97706', '#78350f'],
+        ['#0891b2', '#164e63'],
+      ];
+      const [c1, c2] = palettes[hash % palettes.length];
+      const fontSize = label.length <= 2 ? 22 : label.length === 3 ? 17 : 13;
+      svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#g)"/><text x="32" y="34" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-weight="700" font-size="${fontSize}">${label}</text></svg>`;
     }
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(svg);
   });
 
@@ -1390,8 +1456,20 @@ STRICT GROUNDING RULES:
 
   const server = http.createServer(app);
 
-  // WebSocket live 1-second telemetry & market event stream
-  const wss = new WebSocketServer({ server, path: '/ws/market' });
+  // WebSocket live 1-second telemetry & market event stream (noServer avoids tearing down Vite client upgrades)
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      if (pathname === '/ws/market') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
+      }
+    } catch {
+      socket.destroy();
+    }
+  });
 
   const refreshLiveTickBase = async () => {
     try {
@@ -1427,16 +1505,40 @@ STRICT GROUNDING RULES:
 
       const eqMap: LiveTickFrame['equities'] = { ...(cachedTickBase?.equities ?? {}) };
       if (isInitial || marketOpenMap.EGX) {
-        for (const s of archive.stocks.slice(0, 60)) {
+        for (const s of archive.stocks.slice(0, 100)) {
           eqMap[s.symbol] = mergeLiveQuoteIfMarketOpen(
-            eqMap[s.symbol] ?? { close: s.close, changePercent: s.changePercent, volume: s.volume },
-            { close: s.close, changePercent: s.changePercent, volume: s.volume },
+            eqMap[s.symbol] ?? {
+              close: s.close,
+              changePercent: s.changePercent,
+              volume: s.volume,
+              high: s.high,
+              low: s.low,
+              change: s.change,
+              dollarVolume: s.dollarVolume,
+            },
+            {
+              close: s.close,
+              changePercent: s.changePercent,
+              volume: s.volume,
+              high: s.high,
+              low: s.low,
+              change: s.change,
+              dollarVolume: s.dollarVolume,
+            },
             isInitial || marketOpenMap.EGX,
           );
         }
         if (egxTv) {
           for (const r of egxTv.rows) {
-            eqMap[r.symbol] = { close: r.close, changePercent: r.changePercent, volume: r.volume };
+            eqMap[r.symbol] = {
+              close: r.close,
+              changePercent: r.changePercent,
+              volume: r.volume,
+              high: r.high,
+              low: r.low,
+              change: r.changeAbs,
+              dollarVolume: r.turnover,
+            };
           }
         }
       }
@@ -1453,8 +1555,16 @@ STRICT GROUNDING RULES:
       for (const [regCode, regSnap] of regionalPairs) {
         if (!regSnap) continue;
         if (!isInitial && !marketOpenMap[regCode]) continue;
-        for (const st of regSnap.stocks.slice(0, 30)) {
-          eqMap[st.symbol] = { close: st.close, changePercent: st.changePercent, volume: st.volume };
+        for (const st of regSnap.stocks.slice(0, 60)) {
+          eqMap[st.symbol] = {
+            close: st.close,
+            changePercent: st.changePercent,
+            volume: st.volume,
+            high: st.high,
+            low: st.low,
+            change: st.change,
+            dollarVolume: st.dollarVolume,
+          };
         }
       }
 
@@ -1551,7 +1661,7 @@ STRICT GROUNDING RULES:
   void refreshLiveTickBase();
   const baseRefreshTimer = setInterval(() => {
     void refreshLiveTickBase();
-  }, 6_000);
+  }, 3_000);
   baseRefreshTimer.unref();
 
   const secondTickTimer = setInterval(() => {
@@ -1612,19 +1722,27 @@ STRICT GROUNDING RULES:
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        ws: { server },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const publicDir = path.resolve(process.cwd(), 'public');
     app.use(express.static(distDir));
+    app.use(express.static(publicDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
   server.listen(PORT, '0.0.0.0', () => {
+    console.log(`  ➜  Local:   http://localhost:${PORT}/`);
+    console.log(`  ➜  Network: http://0.0.0.0:${PORT}/`);
     console.log(`FMIP server listening on http://0.0.0.0:${PORT}`);
   });
 }

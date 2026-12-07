@@ -79,7 +79,18 @@ export const TechnicalAnalysisPage: React.FC = () => {
     const found = stocks.find((s) => s.symbol === chartSymbol);
     if (!found) return undefined;
     const tk = liveTicks?.equities?.[found.symbol];
-    return tk ? { ...found, close: tk.close, changePercent: tk.changePercent, volume: tk.volume } : found;
+    return tk
+      ? {
+          ...found,
+          close: tk.close,
+          changePercent: tk.changePercent,
+          volume: tk.volume,
+          high: tk.high ?? found.high,
+          low: tk.low ?? found.low,
+          change: tk.change ?? found.change,
+          dollarVolume: tk.dollarVolume ?? found.dollarVolume,
+        }
+      : found;
   }, [stocks, chartSymbol, liveTicks]);
   const nativeCur = activeStock?.currency ?? (marketRegion === 'EGX' ? 'EGP' : regionProfile.currencyCode);
 
@@ -151,7 +162,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
 
     fetchBarsPayload(false);
 
-    // Periodically synchronize live candles during open exchange hours
+    // Periodically synchronize live candles every 5s during open exchange hours
     const timer = setInterval(() => {
       const openNow = continuous24h
         ? isGlobalCommoditiesMarketOpen(new Date())
@@ -159,7 +170,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
       if (openNow) {
         fetchBarsPayload(true);
       }
-    }, 15_000);
+    }, 5_000);
 
     return () => {
       active = false;
@@ -167,24 +178,33 @@ export const TechnicalAnalysisPage: React.FC = () => {
     };
   }, [chartSymbol, timeframe, symRegion, continuous24h]);
 
-  const loadOrderbook = async () => {
-    setLoadingOrderbook(true);
+  const loadOrderbook = async (silent = false) => {
+    if (!silent) setLoadingOrderbook(true);
     try {
       const json = await apiFetchJson<OrderBookMicrostructurePayload>(
         `/api/market/orderbook/${encodeURIComponent(chartSymbol)}`,
       );
       setMicrostructure(json);
     } catch {
-      setMicrostructure(null);
+      if (!silent) setMicrostructure(null);
     } finally {
-      setLoadingOrderbook(false);
+      if (!silent) setLoadingOrderbook(false);
     }
   };
 
   useEffect(() => {
-    void loadOrderbook();
+    void loadOrderbook(false);
+    const tapeTimer = setInterval(() => {
+      const openNow = continuous24h
+        ? isGlobalCommoditiesMarketOpen(new Date())
+        : computeMarketSchedule(symRegion, new Date()).isOpen;
+      if (openNow) {
+        void loadOrderbook(true);
+      }
+    }, 10_000);
+    return () => clearInterval(tapeTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chartSymbol]);
+  }, [chartSymbol, symRegion, continuous24h]);
 
   const liveBars = useMemo(() => {
     if (bars.length === 0) return bars;
@@ -195,6 +215,8 @@ export const TechnicalAnalysisPage: React.FC = () => {
 
     if (liveTicks && isSymOpen) {
       let tickPrice: number | null = null;
+      let tickHigh: number | undefined;
+      let tickLow: number | undefined;
       let tickVol: number | undefined;
       if (chartSymbol.includes('INDX')) {
         const matchedIdx = Object.values(liveTicks.indices).find((idx) => idx.symbol === chartSymbol);
@@ -208,13 +230,15 @@ export const TechnicalAnalysisPage: React.FC = () => {
         const eq = liveTicks.equities[chartSymbol];
         if (eq && eq.close > 0) {
           tickPrice = eq.close;
+          tickHigh = eq.high;
+          tickLow = eq.low;
           tickVol = eq.volume;
         }
       }
       if (tickPrice !== null && tickPrice > 0) {
         return upsertLiveSessionBar(
           bars,
-          { close: tickPrice, volume: tickVol, source: `${source} · WS Live` },
+          { close: tickPrice, high: tickHigh, low: tickLow, volume: tickVol, source: `${source} · WS Live` },
           timeframe,
           symRegion,
           refNow,
@@ -513,7 +537,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
                     }`}
                   />
                   {(continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
-                    ? 'REAL-TIME LIVE'
+                    ? `REAL-TIME LIVE${liveTicks?.timestamp ? ` · ${new Date(liveTicks.timestamp).toLocaleTimeString()}` : ''}`
                     : `SESSION ${liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr}`}
                 </span>
               </div>

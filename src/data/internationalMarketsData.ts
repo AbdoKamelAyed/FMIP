@@ -151,6 +151,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 36.55,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'apple',
       },
       {
         symbol: 'MSFT.US',
@@ -191,6 +192,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 36.56,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'microsoft',
       },
       {
         symbol: 'NVDA.US',
@@ -231,6 +233,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 51.19,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'nvidia',
       },
       {
         symbol: 'AMZN.US',
@@ -271,6 +274,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 45.11,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'amazon',
       },
       {
         symbol: 'GOOGL.US',
@@ -311,6 +315,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 23.95,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'alphabet',
       },
       {
         symbol: 'JPM.US',
@@ -351,6 +356,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 13.34,
         dataSource: 'US Major Exchange Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'jpmorgan-chase',
       },
     ],
   },
@@ -453,6 +459,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 14.38,
         dataSource: 'Tadawul Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'saudi-aramco',
       },
       {
         symbol: '1120.SR',
@@ -493,6 +500,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 18.51,
         dataSource: 'Tadawul Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'al-rajhi-bank',
       },
       {
         symbol: '2010.SR',
@@ -533,6 +541,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 22.84,
         dataSource: 'Tadawul Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'sabic',
       },
       {
         symbol: '7010.SR',
@@ -573,6 +582,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 14.28,
         dataSource: 'Tadawul Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'saudi-telecom',
       },
     ],
   },
@@ -655,6 +665,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 6.56,
         dataSource: 'DFM/ADX Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'emaar-properties',
       },
       {
         symbol: 'FAB.ADX',
@@ -695,6 +706,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 8.74,
         dataSource: 'DFM/ADX Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'first-abu-dhabi-bank',
       },
     ],
   },
@@ -787,6 +799,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 25.13,
         dataSource: 'China Market Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'kweichow-moutai',
       },
       {
         symbol: '300750.SZ',
@@ -827,6 +840,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 23.67,
         dataSource: 'China Market Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'catl',
       },
       {
         symbol: '002594.SZ',
@@ -867,6 +881,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 21.46,
         dataSource: 'China Market Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'byd',
       },
     ],
   },
@@ -949,6 +964,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 18.08,
         dataSource: 'HKEX Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'tencent',
       },
       {
         symbol: '9988.HK',
@@ -989,6 +1005,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 16.15,
         dataSource: 'HKEX Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'alibaba',
       },
     ],
   },
@@ -1071,6 +1088,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 10.69,
         dataSource: 'Tokyo TSE Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'toyota',
       },
       {
         symbol: '6758.T',
@@ -1111,6 +1129,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 17.49,
         dataSource: 'Tokyo TSE Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'sony',
       },
     ],
   },
@@ -1203,6 +1222,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 23.56,
         dataSource: 'NSE/BSE India Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'reliance-industries',
       },
       {
         symbol: 'TCS.NS',
@@ -1243,6 +1263,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 32.68,
         dataSource: 'NSE/BSE India Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'tata-consultancy-services',
       },
       {
         symbol: 'HDFCBANK.NS',
@@ -1283,6 +1304,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 18.84,
         dataSource: 'NSE/BSE India Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'hdfc-bank',
       },
     ],
   },
@@ -1365,6 +1387,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 25.12,
         dataSource: 'LSE London Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'astrazeneca',
       },
       {
         symbol: 'SHEL.L',
@@ -1405,6 +1428,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
         peRatio: 9.17,
         dataSource: 'LSE London Live Feed',
         dataQualityFlag: 'VERIFIED',
+        logoid: 'shell',
       },
     ],
   },

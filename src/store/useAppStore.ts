@@ -18,7 +18,19 @@ import type {
 } from '../shared/types.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { detectMarketEvents } from '../engines/eventDetection.ts';
+import { inferMarketRegionFromSymbol } from '../engines/shariahEngine.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
+
+const INITIAL_REGIONAL_CACHE: Partial<Record<MarketRegion, StockSnapshot[]>> = {
+  US: INTERNATIONAL_MARKETS.US.stocks,
+  SA: INTERNATIONAL_MARKETS.SA.stocks,
+  UAE: INTERNATIONAL_MARKETS.UAE.stocks,
+  CN: INTERNATIONAL_MARKETS.CN.stocks,
+  HK: INTERNATIONAL_MARKETS.HK.stocks,
+  JP: INTERNATIONAL_MARKETS.JP.stocks,
+  IN: INTERNATIONAL_MARKETS.IN.stocks,
+  UK: INTERNATIONAL_MARKETS.UK.stocks,
+};
 
 function buildOverviewFromRegionalSnapshot(
   snap: RegionalMarketSnapshot,
@@ -65,10 +77,11 @@ interface AppState {
   timeframe: '1h' | '1d' | '1w' | '1m';
   sidebarOpen: boolean;
 
-  // Base EGX cache for clean switching
+  // Base EGX cache & multi-region cache for merged cross-market watchlists
   baseEgxStocks: StockSnapshot[];
   baseEgxSectors: SectorSummary[];
   baseEgxOverview: MarketOverviewPayload | null;
+  regionalStocksCache: Partial<Record<MarketRegion, StockSnapshot[]>>;
 
   // Regional live state
   regionSnapshot: RegionalMarketSnapshot | null;
@@ -133,6 +146,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   baseEgxStocks: [],
   baseEgxSectors: [],
   baseEgxOverview: null,
+  regionalStocksCache: INITIAL_REGIONAL_CACHE,
   regionSnapshot: null,
   liveTicks: null,
 
@@ -226,6 +240,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             regionLoading: false,
             regionSnapshot: { ...egxSnap, stocks: mergedStocks },
             stocks: mergedStocks,
+            regionalStocksCache: { ...get().regionalStocksCache, EGX: mergedStocks },
           });
         })
         .catch(() => {
@@ -329,6 +344,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           liveEvents: liveOv.events,
           selectedSymbol: hasCurSel ? curSel : firstSym,
           chartSymbol: hasCurSel ? curSel : firstSym,
+          regionalStocksCache: { ...get().regionalStocksCache, [region]: liveSnap.stocks },
         });
       })
       .catch(() => {
@@ -356,6 +372,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         baseEgxStocks: stJson.stocks,
         baseEgxSectors: overview.sectors,
         baseEgxOverview: overview,
+        regionalStocksCache: { ...get().regionalStocksCache, EGX: stJson.stocks },
         overview: isEgx ? overview : get().overview,
         stocks: isEgx ? stJson.stocks : get().stocks,
         sectors: isEgx ? overview.sectors : get().sectors,
@@ -385,6 +402,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             set({
               regionSnapshot: { ...egxSnap, stocks: mergedStocks },
               stocks: mergedStocks,
+              regionalStocksCache: { ...get().regionalStocksCache, EGX: mergedStocks },
             });
           })
           .catch(() => {});
@@ -494,15 +512,48 @@ export const useAppStore = create<AppState>((set, get) => ({
     const isRegionOpen = frame.marketOpenMap?.[state.marketRegion] === true;
     const isCommOpen = frame.commoditiesOpen === true;
 
+    const patchStock = (s: StockSnapshot): StockSnapshot => {
+      const t = frame.equities[s.symbol];
+      if (!t) return s;
+      return {
+        ...s,
+        close: t.close,
+        changePercent: t.changePercent,
+        volume: t.volume,
+        high: t.high ?? Math.max(s.high, t.close),
+        low: t.low ?? Math.min(s.low > 0 ? s.low : t.close, t.close),
+        change: t.change ?? s.change,
+        dollarVolume: t.dollarVolume ?? s.dollarVolume,
+      };
+    };
+
     const patchList = (list: StockSnapshot[]) => {
       if (!isRegionOpen) return list;
-      return list.map((s) => {
-        const t = frame.equities[s.symbol];
-        return t ? { ...s, close: t.close, changePercent: t.changePercent, volume: t.volume } : s;
-      });
+      return list.map(patchStock);
     };
 
     const nextStocks = patchList(state.stocks);
+    const nextRegionalCache: Partial<Record<MarketRegion, StockSnapshot[]>> = {
+      ...state.regionalStocksCache,
+    };
+    for (const regKey of Object.keys(nextRegionalCache) as MarketRegion[]) {
+      if (frame.marketOpenMap?.[regKey] === true && nextRegionalCache[regKey]) {
+        nextRegionalCache[regKey] = nextRegionalCache[regKey]!.map(patchStock);
+      }
+    }
+    if (isRegionOpen) {
+      nextRegionalCache[state.marketRegion] = nextStocks;
+    } else if (frame.marketOpenMap) {
+      // Also patch open markets even if user is viewing another closed market
+      for (const s of Object.values(state.regionalStocksCache).flat()) {
+        if (!s) continue;
+        const r = inferMarketRegionFromSymbol(s.symbol);
+        if (frame.marketOpenMap[r] === true && nextRegionalCache[r]) {
+          break;
+        }
+      }
+    }
+
     const regIdx = frame.indices[state.marketRegion];
     const nextRegionSnap = state.regionSnapshot
       ? {
@@ -528,6 +579,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       liveTicks: frame,
       stocks: nextStocks,
+      regionalStocksCache: nextRegionalCache,
       regionSnapshot: nextRegionSnap,
       overview: nextOverview,
     });

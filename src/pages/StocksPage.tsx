@@ -13,6 +13,7 @@ import {
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
 import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
+import { deriveShariahInputsFromStock, evaluateAaoifiStandard21 } from '../engines/shariahEngine.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
 import type { CompanyProfilePayload, StockSnapshot, UniverseFilter } from '../shared/types.ts';
 
@@ -143,7 +144,16 @@ export const StocksPage: React.FC = () => {
     return Array.from(baseMap.values()).map((s) => {
       const tk = eqTicks[s.symbol];
       if (!tk) return s;
-      return { ...s, close: tk.close, changePercent: tk.changePercent, volume: tk.volume };
+      return {
+        ...s,
+        close: tk.close,
+        changePercent: tk.changePercent,
+        volume: tk.volume,
+        high: tk.high ?? Math.max(s.high, tk.close),
+        low: tk.low ?? Math.min(s.low, tk.close),
+        change: tk.change ?? s.change,
+        dollarVolume: tk.dollarVolume ?? s.dollarVolume,
+      };
     });
   }, [stocks, remoteMatches, liveTicks, marketRegion, marketSched.isOpen]);
 
@@ -232,10 +242,13 @@ export const StocksPage: React.FC = () => {
         name: currentProfile.name,
         nameAr: currentProfile.nameAr,
         exchange: currentProfile.exchange,
+        type: 'Common Stock',
         sector: currentProfile.sector,
         industry: currentProfile.industry,
         date: currentProfile.fetchedAt.slice(0, 10),
         close: q.close,
+        previousClose: Number((q.close - q.changeAbs).toFixed(4)),
+        change: q.changeAbs,
         open: q.open,
         high: q.high,
         low: q.low,
@@ -243,8 +256,11 @@ export const StocksPage: React.FC = () => {
         change5dPercent: q.perfWeek ?? 0,
         volume: q.volume,
         dollarVolume: q.turnover,
+        marketCap: q.marketCap ?? 0,
         relVolume: null,
+        avgVol14d: null,
         avgVol50d: null,
+        avgVol200d: null,
         high52w: q.high,
         low52w: q.low,
         ema50: null,
@@ -258,6 +274,8 @@ export const StocksPage: React.FC = () => {
         isShariah: false,
         currency: regionProfile.currencyCode,
         logoid: q.logoid ?? currentProfile.logoid ?? null,
+        dataSource: 'TradingView',
+        dataQualityFlag: 'VERIFIED' as const,
       };
     }
     return filtered[0] ?? null;
@@ -858,6 +876,37 @@ export const StocksPage: React.FC = () => {
                       .join(' · ') || regionProfile.exchangeName}
                   </div>
                 </div>
+                {(() => {
+                  const sh = evaluateAaoifiStandard21(deriveShariahInputsFromStock(displayStock));
+                  return (
+                    <div className="col-span-2 p-2.5 rounded border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-slate-400 text-[10px] uppercase">AAOIFI No. 21 Shariah Screen</div>
+                        <div className="font-mono text-[11px] mt-0.5 tabular-nums">
+                          <span
+                            className={
+                              sh.status === 'COMPLIANT'
+                                ? 'text-emerald-500 font-bold'
+                                : sh.status === 'REVIEW_REQUIRED'
+                                  ? 'text-amber-500 font-bold'
+                                  : 'text-rose-500 font-bold'
+                            }
+                          >
+                            {sh.status.replace('_', ' ')}
+                          </span>{' '}
+                          · Debt {sh.interestBearingDebtPct.toFixed(1)}% · Cash {sh.interestDepositsCashPct.toFixed(1)}% · ImpRev {sh.impermissibleRevenuePct.toFixed(1)}%
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/shariah')}
+                        className="px-2 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                      >
+                        Full Screen
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

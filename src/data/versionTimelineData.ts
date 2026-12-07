@@ -13,11 +13,39 @@ export interface VersionRelease {
 
 export const VERSION_RELEASES: VersionRelease[] = [
   {
+    version: 'v2.5.0',
+    codename: 'AAOIFI Shariah Engine, Merged Global Terminal & Automated Daily Reports',
+    releaseDate: '2026-12-07',
+    isLatest: true,
+    status: 'LIVE_PRODUCTION',
+    summaryEn:
+      'Complete platform upgrade introducing the AAOIFI Shariah Standard No. 21 screening & dividend purification engine, crisp FMIP brand icons & global company logos, instant 3s stock/chart ticks, instant RSS news with full sort & multi-facet filtering, merged 9-market watchlists, live-recomputed sectors, and automated ECharts daily reports for every market.',
+    summaryAr:
+      'تحديث شامل للمنصة يضيف محرك التوافق الشرعي وفق معايير أيوفي (AAOIFI رقم 21) وحاسبة تطهير التوزيعات، شعار التطبيق الجديد وشعارات الشركات العالمية، تحديثات لحظية أسرع للأسهم والرسوم والأخبار مع الفرز والفلترة المتقدمة، قوائم متابعة مدمجة للأسواق التسعة، قطاعات محدثة لحظياً، وتقارير يومية آلية بالرسوم البيانية لكل سوق.',
+    highlightsEn: [
+      'AAOIFI Shariah Standard No. 21 Engine: Qualitative business-activity exclusions (including Islamic Bank approval) + Debt (<30%), Interest Cash (<30%), Impermissible Revenue (<5%), Illiquid Assets (>=33%) screening and Dividend Purification calculator across all 9 global markets.',
+      'Merged 9-Market Watchlists & Global Search: Track EGX, US, Tadawul, UAE, China, Hong Kong, Tokyo, India, and London equities together in one live multi-currency table.',
+      'Instant News Stream with Sort & Faceted Filters: Faster live RSS/GDELT refresh with sorting (Newest, Oldest, Bullish, Bearish, Symbols, Regulatory) plus Sector, Ticker, Source Type, Sentiment, and Time-Window filters.',
+      'Live Sector Lists & Global Matrix: Real-time recalculation of weighted 1D% performance, turnover, and advancers/decliners directly from WebSocket stock ticks across all 9 countries.',
+      'Automated Daily Reports for Every Market: Interactive ECharts breadth donuts, sector dispersion bars, and top-liquidity charts exported cleanly as CSV, JSON, HTML, or Print/PDF.',
+      'Instant 3s Live Equity & Candlestick Sync + New App Icon & Multi-Market Company Logos.',
+    ],
+    highlightsAr: [
+      'محرك التوافق الشرعي (AAOIFI المعيار 21): فحص النشاط التجاري (مع اعتماد البنوك الإسلامية) ونسب الديون (<30%) والنقدية الفائضية (<30%) والإيرادات غير المتوافقة (<5%) والأصول غير السائلة (>=33%) وحاسبة التطهير للأسواق التسعة.',
+      'قوائم متابعة مدمجة لـ 9 أسواق عالمية: متابعة أسهم مصر وأمريكا والسعودية والإمارات والصين وهونغ كونغ وطوكيو والهند ولندن في جدول واحد مباشر.',
+      'أخبار فورية مع فرز وفلترة متقدمة: تحديث أسرع مع الترتيب حسب الأحدث والأكثر إيجابية/سلبية والأكثر ذكراً للأسهم وفلترة حسب القطاع والسهم والزمن والمصدر.',
+      'قوائم قطاعات محدثة لحظياً ومصفوفة الأسواق التسعة: إعادة احتساب فورية لأداء القطاعات والسيولة ونسبة الصعود والهبوط من التدفق اللحظي للأسهم.',
+      'تقارير يومية آلية لكل سوق مالي: رسوم بيانية تفاعلية ECharts لاتساع السوق وأداء القطاعات وأعلى الأسهم سيولة مع تصدير CSV وJSON وHTML وPDF.',
+      'تحديث أسرع للأسهم والشارت كل 3 ثوانٍ مع شعار FMIP الجديد وشعارات كافة الشركات.',
+    ],
+    tags: ['AAOIFI Shariah', 'Merged Watchlist', '9-Market Reports', 'Live Sectors', 'Instant News Filter', 'v2.5'],
+  },
+  {
     version: 'v2.4.0',
     codename: 'Wall Street & Multi-Feed Intelligence',
     releaseDate: '2026-12-05',
-    isLatest: true,
-    status: 'LIVE_PRODUCTION',
+    isLatest: false,
+    status: 'STABLE',
     summaryEn: 'Dedicated Wall Street (NYSE & NASDAQ) hub, 30+ multi-source regulatory/local news engine per market, bilingual second-by-second live news timeline, native push notifications, and full PWA app installability.',
     summaryAr: 'تخصيص مركز بورصة وول ستريت (نيويورك وناسداك)، محرك أخبار 30+ مصدراً حكومياً ومحلياً لكل سوق، خط زمني للأخبار ثانية بثانية، إشعارات المتصفح الفورية وتثبيت التطبيق PWA.',
     highlightsEn: [

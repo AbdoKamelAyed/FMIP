@@ -1,17 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowUpDown,
   Bell,
   Building2,
   CheckCircle2,
   ChevronRight,
   ExternalLink,
+  Filter,
   Flame,
   Globe2,
   History,
   Landmark,
   Radio,
   RefreshCw,
+  RotateCcw,
   Rss,
   Search,
   ShieldCheck,
@@ -24,9 +27,18 @@ import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { NewsSummarizerModal } from '../components/common/NewsSummarizerModal.tsx';
-import { REGIONAL_VERIFIED_SOURCES, VerifiedNewsSource } from '../data/newsSourcesData.ts';
+import { REGIONAL_VERIFIED_SOURCES } from '../data/newsSourcesData.ts';
 import { SECTOR_ARABIC_NAMES } from '../engines/newsParser.ts';
-import { playNotificationSound } from '../utils/notificationService.ts';
+import {
+  sortAndFilterNewsArticles,
+  type NewsSortOption,
+  type NewsTimeWindow,
+} from '../engines/newsFilterSort.ts';
+import {
+  loadNotificationPrefs,
+  playNotificationSound,
+  pushAppNotificationAndDispatch,
+} from '../utils/notificationService.ts';
 import type { MarketRegion } from '../shared/types.ts';
 
 const MARKET_REGIONS: { id: MarketRegion; flag: string; label: string; labelAr: string }[] = [
@@ -130,16 +142,24 @@ export const NewsIntelligencePage: React.FC = () => {
   const [query, setQuery] = useState(regionProfile.newsQuery);
   const [sentimentFilter, setSentimentFilter] = useState<'ALL' | 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE'>('ALL');
   const [sourceCategoryFilter, setSourceCategoryFilter] = useState<'ALL' | 'government' | 'local' | 'global'>('ALL');
+  const [sortBy, setSortBy] = useState<NewsSortOption>('NEWEST');
+  const [sectorFilter, setSectorFilter] = useState<string>('ALL');
+  const [symbolFilter, setSymbolFilter] = useState<string>('ALL');
+  const [timeWindow, setTimeWindow] = useState<NewsTimeWindow>('ALL');
+  const [instantTextFilter, setInstantTextFilter] = useState('');
+  const [newArrivalIds, setNewArrivalIds] = useState<Set<string>>(new Set());
   const [summarizerOpen, setSummarizerOpen] = useState(false);
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
-  const [countdown, setCountdown] = useState(5);
+  const [countdown, setCountdown] = useState(4);
   const [audioChimeEnabled, setAudioChimeEnabled] = useState(true);
 
   const pollInFlightRef = useRef(false);
   const latestQueryRef = useRef(query);
   const latestRegionRef = useRef(marketRegion);
   const prevTopHeadlineRef = useRef<string | null>(null);
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const initializedFeedRegionRef = useRef<MarketRegion | null>(null);
   const audioEnabledRef = useRef(audioChimeEnabled);
 
   latestQueryRef.current = query;
@@ -152,21 +172,66 @@ export const NewsIntelligencePage: React.FC = () => {
     setQuery(defaultQ);
     setSentimentFilter('ALL');
     setSourceCategoryFilter('ALL');
+    setSectorFilter('ALL');
+    setSymbolFilter('ALL');
+    setTimeWindow('ALL');
+    setInstantTextFilter('');
+    setNewArrivalIds(new Set());
+    seenIdsRef.current = new Set();
+    initializedFeedRegionRef.current = null;
     prevTopHeadlineRef.current = null;
     if (newsRegion !== marketRegion || (news.length === 0 && newsStatus === null)) {
       void refreshNews(defaultQ, marketRegion, { live: true });
     }
   }, [marketRegion, newsRegion, news.length, newsStatus, refreshNews]);
 
-  // Chime gently when a newer top headline arrives after initial load
+  // Chime gently and highlight newly arrived headlines after initial load
   useEffect(() => {
+    if (news.length === 0) return;
+    if (initializedFeedRegionRef.current !== marketRegion) {
+      seenIdsRef.current = new Set(news.map((a) => a.id));
+      initializedFeedRegionRef.current = marketRegion;
+      prevTopHeadlineRef.current = news[0]?.title ?? null;
+      return;
+    }
+
+    const freshIds: string[] = [];
+    for (const art of news) {
+      if (!seenIdsRef.current.has(art.id)) {
+        freshIds.push(art.id);
+        seenIdsRef.current.add(art.id);
+      }
+    }
+    if (freshIds.length > 0) {
+      setNewArrivalIds((prev) => {
+        const next = new Set(prev);
+        for (const id of freshIds) next.add(id);
+        return next;
+      });
+      const freshTop = news.find((a) => a.id === freshIds[0]);
+      const prefs = loadNotificationPrefs();
+      if (freshTop && prefs.autoBreakingNews) {
+        void pushAppNotificationAndDispatch(
+          {
+            id: `news-${freshTop.id}`,
+            title: `${marketRegion} Breaking Wire: ${freshTop.sourceDomain}`,
+            titleAr: `عاجل (${marketRegion}): ${freshTop.sourceDomain}`,
+            body: freshTop.title,
+            bodyAr: freshTop.title,
+            category: 'BREAKING_NEWS',
+            link: '/news',
+          },
+          { sound: audioEnabledRef.current && prefs.soundEnabled },
+        );
+      }
+    }
+
     const topId = news[0]?.title ?? null;
-    if (!topId) return;
-    if (prevTopHeadlineRef.current && prevTopHeadlineRef.current !== topId && audioEnabledRef.current) {
+    if (topId && prevTopHeadlineRef.current && prevTopHeadlineRef.current !== topId && audioEnabledRef.current) {
       playNotificationSound();
     }
-    prevTopHeadlineRef.current = topId;
-  }, [news]);
+    if (topId) prevTopHeadlineRef.current = topId;
+  }, [news, marketRegion]);
 
   // Second-by-second countdown that triggers real non-blocking live polls every 5s
   useEffect(() => {
@@ -184,7 +249,7 @@ export const NewsIntelligencePage: React.FC = () => {
               pollInFlightRef.current = false;
             });
           }
-          return 5;
+          return 4;
         }
         return prev - 1;
       });
@@ -197,7 +262,7 @@ export const NewsIntelligencePage: React.FC = () => {
     if (audioChimeEnabled) {
       playNotificationSound();
     }
-    setCountdown(5);
+    setCountdown(4);
     void refreshNews(nextQuery, marketRegion, { live: true });
   };
 
@@ -206,13 +271,48 @@ export const NewsIntelligencePage: React.FC = () => {
     runFetch(query);
   };
 
-  const filtered = useMemo(() => {
-    return news.filter((a) => {
-      const matchSent = sentimentFilter === 'ALL' || a.sentimentLabel === sentimentFilter;
-      const matchCat = sourceCategoryFilter === 'ALL' || (a.sourceCategory ?? 'local') === sourceCategoryFilter;
-      return matchSent && matchCat;
-    });
-  }, [news, sentimentFilter, sourceCategoryFilter]);
+  const availableSectors = useMemo(
+    () => Array.from(new Set(news.map((a) => a.relatedSector).filter(Boolean))).sort(),
+    [news],
+  );
+
+  const availableSymbols = useMemo(
+    () => Array.from(new Set(news.flatMap((a) => a.relatedSymbols).filter(Boolean))).sort(),
+    [news],
+  );
+
+  const filtered = useMemo(
+    () =>
+      sortAndFilterNewsArticles(news, {
+        sentimentFilter,
+        sourceCategoryFilter,
+        sectorFilter,
+        symbolFilter,
+        timeWindow,
+        textFilter: instantTextFilter,
+        sortBy,
+      }),
+    [news, sentimentFilter, sourceCategoryFilter, sectorFilter, symbolFilter, timeWindow, instantTextFilter, sortBy],
+  );
+
+  const hasActiveLocalFilters =
+    sentimentFilter !== 'ALL' ||
+    sourceCategoryFilter !== 'ALL' ||
+    sectorFilter !== 'ALL' ||
+    symbolFilter !== 'ALL' ||
+    timeWindow !== 'ALL' ||
+    instantTextFilter.trim() !== '' ||
+    sortBy !== 'NEWEST';
+
+  const resetLocalFilters = () => {
+    setSentimentFilter('ALL');
+    setSourceCategoryFilter('ALL');
+    setSectorFilter('ALL');
+    setSymbolFilter('ALL');
+    setTimeWindow('ALL');
+    setInstantTextFilter('');
+    setSortBy('NEWEST');
+  };
 
   const sentimentOpt = useMemo(() => {
     const pos = filtered.filter((a) => a.sentimentLabel === 'POSITIVE').length;
@@ -259,22 +359,22 @@ export const NewsIntelligencePage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Wall Street Direct Alert & Market Hub Banner */}
-      <div className="p-4 border border-sky-500/30 bg-gradient-to-r from-sky-950/70 via-slate-900 to-indigo-950/70 rounded-xl flex flex-wrap items-center justify-between gap-4 shadow-md">
+      <div className="p-4 border border-sky-500/30 bg-gradient-to-r from-sky-950 via-slate-900 to-indigo-950 text-white rounded-xl flex flex-wrap items-center justify-between gap-4 shadow-md">
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-lg bg-sky-500/20 text-sky-400">
             <Radio className="w-5 h-5 animate-pulse" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-black text-slate-900 dark:text-white">
+              <span className="text-sm font-black text-white">
                 {regionProfile.flag} {isAr ? regionProfile.countryNameAr || regionProfile.countryName : regionProfile.countryName} — {regionProfile.exchangeName}
               </span>
               <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded-full flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                {isAr ? 'بث مباشر ثانية بثانية' : 'SECONDLY LIVE FEED'}
+                {isAr ? 'بث مباشر لحظي' : 'INSTANT LIVE FEED'}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-300">
               {isAr
                 ? 'رصد متصل لأكثر من 30 مصدراً إخبارياً ورسمياً وحكومياً (SEC، الفيدرالي، الصحف المحلية، والوكالات العالمية).'
                 : 'Aggregating 30+ verified regulatory, domestic market, and global media feeds in real time.'}
@@ -297,10 +397,10 @@ export const NewsIntelligencePage: React.FC = () => {
           <button
             type="button"
             onClick={() => navigate('/updates')}
-            className="px-3 py-1.5 text-xs font-semibold rounded bg-slate-800 hover:bg-slate-700 text-purple-400 border border-purple-500/30 flex items-center gap-1.5 shadow"
+            className="px-3 py-1.5 text-xs font-semibold rounded bg-slate-800 hover:bg-slate-700 text-purple-300 border border-purple-500/30 flex items-center gap-1.5 shadow"
           >
             <History className="w-3.5 h-3.5 text-purple-400" />
-            <span>{isAr ? 'سجل التحديثات v2.4' : 'Version History v2.4'}</span>
+            <span>{isAr ? 'سجل التحديثات v2.5' : 'Version History v2.5'}</span>
           </button>
         </div>
       </div>
@@ -477,6 +577,98 @@ export const NewsIntelligencePage: React.FC = () => {
           </div>
         </div>
 
+        {/* Sort & Multi-Facet Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <ArrowUpDown className="w-3.5 h-3.5 text-sky-500" />
+              <span>{isAr ? 'الترتيب:' : 'Sort:'}</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as NewsSortOption)}
+                aria-label="Sort news headlines"
+                className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] text-slate-800 dark:text-slate-100 text-[11px]"
+              >
+                <option value="NEWEST">{isAr ? 'الأحدث أولاً' : 'Newest First'}</option>
+                <option value="OLDEST">{isAr ? 'الأقدم أولاً' : 'Oldest First'}</option>
+                <option value="MOST_BULLISH">{isAr ? 'الأكثر إيجابية' : 'Most Bullish'}</option>
+                <option value="MOST_BEARISH">{isAr ? 'الأكثر سلبية' : 'Most Bearish'}</option>
+                <option value="MOST_SYMBOLS">{isAr ? 'الأكثر ارتباطاً بالأسهم' : 'Most Symbols Tagged'}</option>
+                <option value="REGULATORY_FIRST">{isAr ? 'الأولوية للجهات الرقابية' : 'Regulatory Priority'}</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <Filter className="w-3 h-3 text-slate-400" />
+              <select
+                value={sectorFilter}
+                onChange={(e) => setSectorFilter(e.target.value)}
+                aria-label="Filter by sector"
+                className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] text-slate-800 dark:text-slate-100 text-[11px] max-w-[160px]"
+              >
+                <option value="ALL">{isAr ? 'كل القطاعات' : 'All Sectors'}</option>
+                {availableSectors.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {isAr ? SECTOR_ARABIC_NAMES[sec] || sec : sec}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <select
+              value={symbolFilter}
+              onChange={(e) => setSymbolFilter(e.target.value)}
+              aria-label="Filter by tagged symbol"
+              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] text-slate-800 dark:text-slate-100 text-[11px] font-mono max-w-[140px]"
+            >
+              <option value="ALL">{isAr ? 'كل الأسهم' : 'All Tickers'}</option>
+              {availableSymbols.map((sym) => (
+                <option key={sym} value={sym}>
+                  {sym}
+                </option>
+              ))}
+            </select>
+
+            <div className="inline-flex items-center border border-slate-200 dark:border-slate-700 rounded overflow-hidden text-[10px] font-mono">
+              {(['ALL', '1H', '24H', '7D'] as NewsTimeWindow[]).map((win) => (
+                <button
+                  key={win}
+                  type="button"
+                  onClick={() => setTimeWindow(win)}
+                  className={`px-2 py-1 ${
+                    timeWindow === win
+                      ? 'bg-sky-600 text-white font-semibold'
+                      : 'text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {win}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={instantTextFilter}
+              onChange={(e) => setInstantTextFilter(e.target.value)}
+              aria-label="Instant keyword filter"
+              placeholder={isAr ? 'تصفية فورية بالعنوان...' : 'Filter loaded headlines...'}
+              className="px-2.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] w-44"
+            />
+            {hasActiveLocalFilters && (
+              <button
+                type="button"
+                onClick={resetLocalFilters}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{isAr ? 'إعادة ضبط' : 'Reset'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Quick Topics Chips */}
         <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
           <span className="text-slate-400 me-1">{marketRegion} {isAr ? 'المواضيع السريعة:' : 'Topics:'}</span>
@@ -553,9 +745,10 @@ export const NewsIntelligencePage: React.FC = () => {
                 )}
               </div>
             ) : (
-              filtered.map((art, idx) => {
+              filtered.map((art) => {
                 const isGov = art.sourceCategory === 'government' || art.dataSource.toLowerCase().includes('sec') || art.dataSource.toLowerCase().includes('fed');
                 const sectorArabic = SECTOR_ARABIC_NAMES[art.relatedSector] || art.relatedSector;
+                const isNewArrival = newArrivalIds.has(art.id);
 
                 return (
                   <div key={art.id} className="relative ps-6 border-s-2 border-slate-200 dark:border-slate-800 pb-4 last:pb-0">
@@ -570,10 +763,21 @@ export const NewsIntelligencePage: React.FC = () => {
                       }`}
                     />
 
-                    <div className="p-3.5 rounded-lg border border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition-all space-y-2">
+                    <div
+                      className={`p-3.5 rounded-lg border transition-all space-y-2 ${
+                        isNewArrival
+                          ? 'border-emerald-500/50 bg-emerald-500/5 dark:bg-emerald-950/20'
+                          : 'border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
                       {/* Meta line */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                         <div className="flex flex-wrap items-center gap-2">
+                          {isNewArrival && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 text-[10px] font-bold">
+                              {isAr ? 'وصل الآن' : 'JUST IN'}
+                            </span>
+                          )}
                           <span className="text-slate-400">{art.publishedAt}</span>
                           <span className="text-slate-300 dark:text-slate-600">·</span>
                           <span className="font-semibold text-slate-700 dark:text-slate-300">{art.sourceDomain}</span>

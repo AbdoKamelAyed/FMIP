@@ -1,15 +1,20 @@
 import type {
   DailyConclusionSummary,
+  DailyReportMoverRow,
   DailySessionReportEntry,
   DailySessionReportPayload,
   Egx0FeedPayload,
   EgxSessionSchedule,
+  MarketRegion,
+  MarketScheduleInfo,
   NormalizedBar,
   SectorSummary,
   SessionPhaseWindow,
   StockSnapshot,
   VolumeProfileBin,
 } from '../shared/types.ts';
+import { computeLiveSectorsFromStocks } from './sectorAnalytics.ts';
+import { screenUniverseAaoifi } from './shariahEngine.ts';
 
 function parseCairoMinutes(schedule: EgxSessionSchedule): number {
   const match = schedule.cairoDisplayTime.match(/(\d{2}):(\d{2})/);
@@ -418,4 +423,318 @@ export function aggregateDailyBars(
   }
   return resampled;
 }
+
+function formatRegionalTurnoverShort(value: number, currencyCode: string): string {
+  if (value >= 1e12) return `${(value / 1e12).toFixed(2)}T ${currencyCode}`;
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B ${currencyCode}`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(1)}M ${currencyCode}`;
+  return `${Math.round(value).toLocaleString('en-US')} ${currencyCode}`;
+}
+
+function toMoverRow(s: StockSnapshot): DailyReportMoverRow {
+  return {
+    symbol: s.symbol,
+    code: s.code,
+    name: s.name,
+    sector: s.sector,
+    close: s.close,
+    changePercent: Number(s.changePercent.toFixed(2)),
+    change5dPercent: Number(s.change5dPercent.toFixed(2)),
+    dollarVolume: Math.round(s.dollarVolume),
+    currency: s.currency,
+    peRatio: s.peRatio ?? null,
+  };
+}
+
+export function buildRegionalDailySessionReport(params: {
+  region: MarketRegion;
+  marketSchedule: MarketScheduleInfo;
+  egxSchedule?: EgxSessionSchedule;
+  asOfDate: string;
+  benchmarkSymbol: string;
+  benchmarkName: string;
+  benchmarkClose: number | null;
+  benchmarkChangePct: number;
+  exchangeName: string;
+  currencyCode: string;
+  rateToUsd: number;
+  usdEgp: number;
+  advancers: number;
+  decliners: number;
+  totalTurnoverLocal: number;
+  sectors: SectorSummary[];
+  stocks: StockSnapshot[];
+  egx0Feed?: Egx0FeedPayload | null;
+}): DailySessionReportPayload {
+  const {
+    region,
+    marketSchedule,
+    egxSchedule,
+    asOfDate,
+    benchmarkSymbol,
+    benchmarkName,
+    benchmarkClose,
+    benchmarkChangePct,
+    exchangeName,
+    currencyCode,
+    rateToUsd,
+    usdEgp,
+    advancers,
+    decliners,
+    totalTurnoverLocal,
+    sectors,
+    stocks,
+    egx0Feed,
+  } = params;
+
+  const liveSectors = computeLiveSectorsFromStocks({
+    stocks,
+    baseSectors: sectors,
+    applyLiveTicks: false,
+  });
+
+  const compatSchedule: EgxSessionSchedule = egxSchedule ?? {
+    cairoNowIso: new Date().toISOString(),
+    cairoDisplayTime: marketSchedule.localTimeStr.slice(0, 5),
+    cairoDayName: marketSchedule.localDayName,
+    phase:
+      marketSchedule.phase === 'PRE_OPEN'
+        ? 'PRE_OPEN_AUCTION'
+        : marketSchedule.phase === 'OPEN'
+          ? 'CONTINUOUS_TRADING'
+          : marketSchedule.phase === 'CLOSING_AUCTION'
+            ? 'CLOSING_AUCTION'
+            : 'CLOSED',
+    isTradingDay: marketSchedule.isTradingDay && !marketSchedule.isHoliday,
+    nextSessionDate: marketSchedule.nextSessionDate,
+    nextSessionDayName: marketSchedule.nextSessionDayName,
+    preOpenTimeCairo: marketSchedule.windows[0]?.startLocal ?? '09:30',
+    marketOpenTimeCairo:
+      marketSchedule.windows.find((w) => w.id === 'OPEN')?.startLocal ?? '09:30',
+    marketCloseTimeCairo:
+      marketSchedule.windows.find((w) => w.id === 'OPEN')?.endLocal ?? '16:00',
+    minutesUntilNextOpen: Math.round(marketSchedule.countdownSeconds / 60),
+  };
+
+  const phaseWindows: SessionPhaseWindow[] =
+    egxSchedule
+      ? buildSessionPhaseWindows(egxSchedule).phaseWindows
+      : marketSchedule.windows.slice(0, 4).map((w, idx) => ({
+          id:
+            w.id === 'PRE_OPEN'
+              ? 'PRE_OPEN_AUCTION'
+              : w.id === 'CLOSING_AUCTION'
+                ? 'CLOSING_AUCTION'
+                : w.id === 'POST_CLOSE' || idx >= 3
+                  ? 'POST_CLOSE'
+                  : 'CONTINUOUS_TRADING',
+          labelEn: w.labelEn,
+          labelAr: w.labelAr,
+          startCairo: `${w.startLocal} ${marketSchedule.timezoneShort}`,
+          endCairo: `${w.endLocal} ${marketSchedule.timezoneShort}`,
+          status:
+            !marketSchedule.isTradingDay || marketSchedule.isHoliday
+              ? 'WEEKEND_CLOSED'
+              : w.status === 'CLOSED'
+                ? 'COMPLETED'
+                : w.status,
+        }));
+
+  const sessionProgressPct = egxSchedule
+    ? buildSessionPhaseWindows(egxSchedule).sessionProgressPct
+    : marketSchedule.sessionProgressPct;
+
+  const shariahResults = screenUniverseAaoifi(stocks);
+  const shariahCompliantCount = shariahResults.filter((r) => r.status === 'COMPLIANT').length;
+
+  const active = stocks.filter((s) => s.volume > 0 || s.close > 0);
+  const topGainers = [...active]
+    .sort((a, b) => b.changePercent - a.changePercent)
+    .slice(0, 6)
+    .map(toMoverRow);
+  const topLosers = [...active]
+    .sort((a, b) => a.changePercent - b.changePercent)
+    .slice(0, 6)
+    .map(toMoverRow);
+  const mostActive = [...active]
+    .sort((a, b) => b.dollarVolume - a.dollarVolume)
+    .slice(0, 8)
+    .map(toMoverRow);
+
+  if (region === 'EGX' && egxSchedule) {
+    const egxPayload = buildDailySessionReportPayload({
+      schedule: egxSchedule,
+      asOfDate,
+      egx30DayPct: benchmarkChangePct,
+      egx30Close: benchmarkClose,
+      advancers,
+      decliners,
+      totalTurnoverEGP: totalTurnoverLocal,
+      usdEgp,
+      sectors: liveSectors,
+      stocks,
+      egx0Feed,
+    });
+    return {
+      ...egxPayload,
+      region,
+      exchangeName,
+      currencyCode,
+      benchmarkSymbol,
+      benchmarkName,
+      benchmarkClose,
+      benchmarkChangePct,
+      marketSchedule,
+      topGainers,
+      topLosers,
+      mostActive,
+      sectors: liveSectors,
+      shariahCompliantCount,
+      totalUniverseCount: stocks.length,
+    };
+  }
+
+  const totalBreadth = Math.max(1, advancers + decliners);
+  const breadthRatioPct = Math.round((advancers / totalBreadth) * 100);
+  const sortedSectors = [...liveSectors].sort((a, b) => b.weightedChange1dPct - a.weightedChange1dPct);
+  const topSector = sortedSectors[0];
+  const laggingSector = sortedSectors[sortedSectors.length - 1];
+
+  let regime: DailyConclusionSummary['regime'] = 'CONSOLIDATION';
+  let regimeLabelEn = 'Balanced Consolidation';
+  let regimeLabelAr = 'تماسك متوازن بالسوق';
+  if (benchmarkChangePct >= 0.7 && breadthRatioPct >= 56) {
+    regime = 'RISK_ON_RALLY';
+    regimeLabelEn = 'Broad Risk-On Expansion';
+    regimeLabelAr = 'زخم صعودي واسع النطاق';
+  } else if (benchmarkChangePct <= -0.6 && breadthRatioPct <= 44) {
+    regime = 'BROAD_PULLBACK';
+    regimeLabelEn = 'Broad Risk-Off Pullback';
+    regimeLabelAr = 'تراجع جماعي وجني أرباح';
+  } else if (
+    Math.abs((topSector?.weightedChange1dPct ?? 0) - (laggingSector?.weightedChange1dPct ?? 0)) >= 2.0
+  ) {
+    regime = 'SELECTIVE_ROTATION';
+    regimeLabelEn = 'Selective Sector Rotation';
+    regimeLabelAr = 'تدوير سيولة انتقائي بين القطاعات';
+  }
+
+  const turnoverText = formatRegionalTurnoverShort(totalTurnoverLocal, currencyCode);
+  const idxCloseStr =
+    benchmarkClose !== null ? benchmarkClose.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
+  const signedIdx = `${benchmarkChangePct >= 0 ? '+' : ''}${benchmarkChangePct.toFixed(2)}%`;
+  const topActive = mostActive[0];
+  const fxNoteEn =
+    currencyCode === 'USD'
+      ? `FX Anchor: USD base currency · USD/EGP cross at ${usdEgp.toFixed(2)}.`
+      : `FX Anchor: ${rateToUsd.toFixed(4)} ${currencyCode} per USD · Shariah Universe: ${shariahCompliantCount}/${stocks.length} AAOIFI compliant.`;
+  const fxNoteAr =
+    currencyCode === 'USD'
+      ? `مرجع الصرف: الدولار الأمريكي الأساسي · الدولار/الجنيه عند ${usdEgp.toFixed(2)}.`
+      : `مرجع الصرف: ${rateToUsd.toFixed(4)} ${currencyCode} للدولار · المتوافق شرعياً (AAOIFI): ${shariahCompliantCount}/${stocks.length}.`;
+
+  const conclusion: DailyConclusionSummary = {
+    date: asOfDate,
+    regime,
+    regimeLabelEn,
+    regimeLabelAr,
+    headlineEn: `${benchmarkName} (${region}) settled at ${idxCloseStr} (${signedIdx}) under ${regimeLabelEn.toLowerCase()} with ${breadthRatioPct}% positive breadth and ${turnoverText} turnover.`,
+    headlineAr: `أغلق مؤشر ${benchmarkName} (${region}) عند ${idxCloseStr} (${signedIdx}) ضمن حالة ${regimeLabelAr} مع نسبة صعود ${breadthRatioPct}% وقيمة تداول ${turnoverText}.`,
+    conclusionPointsEn: [
+      `Breadth & Participation: ${advancers} advancing vs ${decliners} declining issues (${breadthRatioPct}% positive ratio across ${stocks.length} tracked equities).`,
+      `Sector Rotation: ${topSector?.sector ?? '—'} led (${(topSector?.weightedChange1dPct ?? 0) >= 0 ? '+' : ''}${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%), while ${laggingSector?.sector ?? '—'} lagged (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
+      `Liquidity Leader: ${topActive ? `${topActive.code} (${topActive.name}) topped turnover at ${formatRegionalTurnoverShort(topActive.dollarVolume, currencyCode)}.` : `Turnover totaled ${turnoverText}.`}`,
+      fxNoteEn,
+    ],
+    conclusionPointsAr: [
+      `اتساع السوق: ${advancers} سهماً صاعداً مقابل ${decliners} سهماً هابطاً (نسبة الصعود ${breadthRatioPct}% عبر ${stocks.length} سهماً).`,
+      `تدوير القطاعات: تصدر قطاع ${topSector?.sector ?? '—'} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%) مقابل تراجع ${laggingSector?.sector ?? '—'} (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
+      `قيادة السيولة: ${topActive ? `تصدر سهم ${topActive.code} التداولات بقيمة ${formatRegionalTurnoverShort(topActive.dollarVolume, currencyCode)}.` : `إجمالي السيولة ${turnoverText}.`}`,
+      fxNoteAr,
+    ],
+    topSectorName: topSector?.sector ?? '—',
+    topSectorPct: Number((topSector?.weightedChange1dPct ?? 0).toFixed(2)),
+    laggingSectorName: laggingSector?.sector ?? '—',
+    laggingSectorPct: Number((laggingSector?.weightedChange1dPct ?? 0).toFixed(2)),
+    breadthAdvancers: advancers,
+    breadthDecliners: decliners,
+    breadthRatioPct,
+    turnoverText,
+    usdEgp,
+    gold21kEgp: null,
+  };
+
+  const gainersSummary = topGainers
+    .slice(0, 2)
+    .map((g) => `${g.code} ${g.changePercent >= 0 ? '+' : ''}${g.changePercent.toFixed(1)}%`)
+    .join(', ');
+
+  const sessionReports: DailySessionReportEntry[] = [
+    {
+      id: `${region}-preopen-${asOfDate}`,
+      sessionPhase: 'PRE_OPEN',
+      titleEn: `${region} Pre-Open Briefing & Liquidity Watch (${marketSchedule.nextSessionDayName})`,
+      titleAr: `تقرير ما قبل افتتاح ${exchangeName} (${marketSchedule.nextSessionDayName})`,
+      generatedAtCairo: `${marketSchedule.windows[0]?.startLocal ?? '09:00'} ${marketSchedule.timezoneShort}`,
+      summaryEn: `${exchangeName} trades ${marketSchedule.tradingHoursLabel}. Monitor active leaders (${mostActive.slice(0, 3).map((m) => m.code).join(', ') || benchmarkSymbol}) and ${shariahCompliantCount} AAOIFI-compliant equities.`,
+      summaryAr: `تعمل بورصة ${exchangeName} خلال ساعات ${marketSchedule.tradingHoursLabel}. راقب قيادات السيولة (${mostActive.slice(0, 3).map((m) => m.code).join(', ') || benchmarkSymbol}) و${shariahCompliantCount} سهماً متوافقاً شرعياً.`,
+      highlights: [
+        { label: 'Hours', value: marketSchedule.tradingHoursLabel },
+        { label: 'Benchmark', value: `${benchmarkSymbol} (${idxCloseStr})` },
+        { label: 'AAOIFI Halal', value: `${shariahCompliantCount} / ${stocks.length}` },
+      ],
+    },
+    {
+      id: `${region}-mid-${asOfDate}`,
+      sessionPhase: 'MID_SESSION',
+      titleEn: `${region} Sector Dispersion & Breadth Check (${asOfDate})`,
+      titleAr: `تقرير منتصف الجلسة وتوزيع القطاعات (${region})`,
+      generatedAtCairo: `${marketSchedule.localTimeStr.slice(0, 5)} ${marketSchedule.timezoneShort}`,
+      summaryEn: `${conclusion.topSectorName} leads sector gains (${conclusion.topSectorPct >= 0 ? '+' : ''}${conclusion.topSectorPct}%) while ${conclusion.laggingSectorName} trails (${conclusion.laggingSectorPct}%). Top movers: ${gainersSummary || '—'}.`,
+      summaryAr: `يتصدر قطاع ${conclusion.topSectorName} المكاسب (${conclusion.topSectorPct}%) مقابل ضغوط على ${conclusion.laggingSectorName} (${conclusion.laggingSectorPct}%). أبرز المحركات: ${gainersSummary || '—'}.`,
+      highlights: [
+        { label: 'Top Sector', value: `${conclusion.topSectorName} (${conclusion.topSectorPct}%)` },
+        { label: 'Breadth', value: `${breadthRatioPct}% Advancers` },
+        { label: 'Top Movers', value: gainersSummary || '—' },
+      ],
+    },
+    {
+      id: `${region}-close-${asOfDate}`,
+      sessionPhase: 'CLOSING_EOD',
+      titleEn: `${region} Daily Closing Conclusion & Executive Summary (${asOfDate})`,
+      titleAr: `الخلاصة اليومية وإغلاق ${exchangeName} (${asOfDate})`,
+      generatedAtCairo: `${compatSchedule.marketCloseTimeCairo} ${marketSchedule.timezoneShort}`,
+      summaryEn: conclusion.headlineEn,
+      summaryAr: conclusion.headlineAr,
+      highlights: [
+        { label: 'Regime', value: conclusion.regimeLabelEn },
+        { label: 'Turnover', value: turnoverText },
+        { label: 'Adv / Dec', value: `${advancers} / ${decliners}` },
+      ],
+    },
+  ];
+
+  return {
+    region,
+    exchangeName,
+    currencyCode,
+    benchmarkSymbol,
+    benchmarkName,
+    benchmarkClose,
+    benchmarkChangePct,
+    schedule: compatSchedule,
+    marketSchedule,
+    phaseWindows,
+    sessionProgressPct,
+    conclusion,
+    sessionReports,
+    topGainers,
+    topLosers,
+    mostActive,
+    sectors: liveSectors,
+    shariahCompliantCount,
+    totalUniverseCount: stocks.length,
+  };
+}
+
 

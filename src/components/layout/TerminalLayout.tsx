@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity,
-  BarChart3,
   Bell,
   BookOpen,
   Bot,
   Briefcase,
+  Calculator,
   CandlestickChart,
   Clock,
   Coins,
@@ -24,6 +24,7 @@ import {
   Scale,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Sigma,
   Sparkles,
   Star,
@@ -41,7 +42,14 @@ import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
 import { PWAInstallButton } from '../common/PWAInstallButton.tsx';
 import { NotificationCenterModal } from '../common/NotificationCenterModal.tsx';
 import { detectStaticBackend } from '../../utils/apiClient.ts';
-import type { LiveTickFrame, MarketRegion } from '../../shared/types.ts';
+import {
+  getActiveNotificationServiceWorker,
+  loadNotificationPrefs,
+  loadStoredNotifications,
+  NOTIFICATION_CHANGED_EVENT,
+  pushAppNotificationAndDispatch,
+} from '../../utils/notificationService.ts';
+import type { DetectedEvent, LiveTickFrame, MarketRegion } from '../../shared/types.ts';
 
 const REGIONS: { id: MarketRegion; label: string; flag: string; title: string }[] = [
   { id: 'US', label: 'Wall St 🇺🇸', flag: '🇺🇸', title: 'Wall Street (NYSE & NASDAQ, Dow Jones, S&P 500)' },
@@ -84,7 +92,9 @@ const NAV_GROUPS: NavGroup[] = [
       { path: '/recommendations', key: 'recommendations', icon: Target },
       { path: '/technical', key: 'technical', icon: LineChart },
       { path: '/fundamental', key: 'fundamental', icon: Scale },
+      { path: '/shariah', key: 'shariah', icon: ShieldCheck },
       { path: '/economic', key: 'economic', icon: Activity },
+      { path: '/calculators', key: 'calculators', icon: Calculator },
       { path: '/news', key: 'news', icon: Newspaper },
       { path: '/scanner', key: 'scanner', icon: Filter },
     ],
@@ -136,8 +146,19 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   const { user, signIn, logout, syncUserPreferences } = useFirebase();
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState(() =>
+    loadStoredNotifications().filter((n) => !n.read).length,
+  );
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    void getActiveNotificationServiceWorker();
+    const syncUnread = () => {
+      setUnreadCount(loadStoredNotifications().filter((n) => !n.read).length);
+    };
+    window.addEventListener(NOTIFICATION_CHANGED_EVENT, syncUnread);
+    return () => window.removeEventListener(NOTIFICATION_CHANGED_EVENT, syncUnread);
+  }, []);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -175,7 +196,33 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             | { type: 'SNAPSHOT_SYNC'; topEvents?: unknown[] }
             | LiveTickFrame;
           if (msg.type === 'SNAPSHOT_SYNC' && Array.isArray(msg.topEvents)) {
-            pushLiveEvents(msg.topEvents as typeof liveEvents);
+            const incoming = msg.topEvents as DetectedEvent[];
+            pushLiveEvents(incoming);
+            const prefs = loadNotificationPrefs();
+            const topHigh = incoming.find((e) => e.severity === 'HIGH');
+            if (
+              topHigh &&
+              prefs.autoMarketAlerts &&
+              typeof Notification !== 'undefined' &&
+              Notification.permission === 'granted'
+            ) {
+              const existing = loadStoredNotifications();
+              const eventNotifId = `ws-${topHigh.id}`;
+              if (!existing.some((n) => n.id === eventNotifId)) {
+                void pushAppNotificationAndDispatch(
+                  {
+                    id: eventNotifId,
+                    title: `🚨 ${topHigh.symbol}: ${topHigh.metricLabel}`,
+                    titleAr: `🚨 ${topHigh.symbol}: ${topHigh.metricLabel}`,
+                    body: topHigh.description,
+                    bodyAr: topHigh.description,
+                    category: 'MARKET_ALERT',
+                    link: '/stocks',
+                  },
+                  { sound: prefs.soundEnabled },
+                );
+              }
+            }
           } else if (msg.type === 'LIVE_TICKS') {
             applyLiveTicks(msg);
           }
@@ -243,9 +290,11 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     <div className="flex flex-col h-full bg-white dark:bg-[#0F172A] border-e border-slate-200 dark:border-slate-800 w-64 select-none">
       <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded bg-sky-600 text-white flex items-center justify-center">
-            <BarChart3 className="w-4 h-4" />
-          </div>
+          <img
+            src={`${import.meta.env.BASE_URL || '/'}icon.svg`}
+            alt="FMIP Terminal Logo"
+            className="w-8 h-8 rounded-lg shadow-sm border border-sky-500/30 shrink-0 object-contain bg-[#0B1120]"
+          />
           <div>
             <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-none">
               {t.brandTitle}
@@ -605,9 +654,9 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         </div>
 
         {/* Live Multi-Market 1-Second Telemetry, Status & Commodity Ribbon */}
-        <div className="bg-slate-100/80 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-2.5 sm:px-3 py-1.5 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-2 sm:gap-2.5 xl:gap-3.5 shrink-0 select-none w-full max-w-full">
+        <div className="bg-slate-100/80 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-2.5 sm:px-3 py-1.5 text-[11px] flex flex-wrap sm:flex-nowrap items-center sm:overflow-x-auto no-scrollbar gap-x-2.5 gap-y-1 xl:gap-3.5 shrink-0 select-none w-full max-w-full">
           {/* Active Market Local Clock (1s Live) & Open/Closed Status */}
-          <div className="flex items-center gap-2 shrink-0 font-mono">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 font-mono">
             <Clock className={`w-3.5 h-3.5 shrink-0 ${activeSchedule.isOpen ? 'text-emerald-500 animate-pulse' : 'text-amber-500'}`} />
             <span className="font-semibold text-slate-700 dark:text-slate-300">
               {activeProfile?.flag} {activeSchedule.timezoneShort}:
@@ -731,7 +780,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         {/* Compliance / Research Non-Advisory Footer */}
         <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
           <span>{t.disclaimer}</span>
-          <span className="font-mono">FMIP v2.4 · Live Wall St, 30+ News Feeds &amp; Global Multi-Market Intelligence</span>
+          <span className="font-mono">FMIP v2.5 · AAOIFI Shariah, 9-Market Daily Reports &amp; Merged Live Feeds</span>
         </footer>
 
         {/* Global Notification Center Modal */}

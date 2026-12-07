@@ -583,7 +583,7 @@ export class ProviderManager {
           rawQuery.toLowerCase() === 'egypt economy or egx'));
 
     const cacheKey = `news:agg:${region}:${rawQuery.toLowerCase()}`;
-    const cacheTtlMs = opts.forceLive ? 12_000 : 45_000;
+    const cacheTtlMs = opts.forceLive ? 4_000 : 30_000;
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{

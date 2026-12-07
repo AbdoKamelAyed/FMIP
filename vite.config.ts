@@ -16,7 +16,13 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+        includeAssets: [
+          'favicon.ico',
+          'favicon-32x32.png',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'sw-notifications.js',
+        ],
         manifest: {
           id: basePath,
           name: 'FMIP — Financial Market Intelligence Platform',
@@ -50,6 +56,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: [`${basePath}sw-notifications.js`],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,csv}'],
           globIgnores: ['404.html', '**/Screenshot_*', '**/SKILL_*'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
@@ -59,16 +66,17 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/FMIP\/api\//],
         },
         devOptions: {
-          enabled: false,
-          type: 'module',
+          enabled: true,
+          type: 'classic',
         },
       }),
       {
         name: 'rewrite-html-base-icons',
         transformIndexHtml(html: string): string {
-          return html
-            .replace('href="/apple-touch-icon.png"', `href="${basePath}apple-touch-icon.png"`)
-            .replace('href="/icon.svg"', `href="${basePath}icon.svg"`);
+          return html.replace(
+            /href="\/((?:favicon[^"]*|icon\.svg[^"]*|apple-touch-icon\.png[^"]*|pwa-[^"]*))"/g,
+            `href="${basePath}$1"`,
+          );
         },
       },
       // Copies src/assets into dist/ so root-relative URLs like
@@ -116,6 +124,7 @@ export default defineConfig(() => {
                 'news',
                 'scanner',
                 'recommendations',
+                'shariah',
                 'statistical',
                 'forecasting',
                 'portfolio',
@@ -125,6 +134,7 @@ export default defineConfig(() => {
                 'reports',
                 'disclosures',
                 'gold',
+                'calculators',
                 'updates',
                 'settings',
               ];

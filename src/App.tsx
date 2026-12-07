@@ -13,6 +13,7 @@ import { WatchlistsPage } from './pages/WatchlistsPage.tsx';
 import { SectorsPage } from './pages/SectorsPage.tsx';
 import { TechnicalAnalysisPage } from './pages/TechnicalAnalysisPage.tsx';
 import { FundamentalAnalysisPage } from './pages/FundamentalAnalysisPage.tsx';
+import { ShariahCompliancePage } from './pages/ShariahCompliancePage.tsx';
 import { EconomicIntelligencePage } from './pages/EconomicIntelligencePage.tsx';
 import { NewsIntelligencePage } from './pages/NewsIntelligencePage.tsx';
 import { MarketScannerPage } from './pages/MarketScannerPage.tsx';
@@ -26,6 +27,7 @@ import { AiAnalystPage } from './pages/AiAnalystPage.tsx';
 import { ReportsPage } from './pages/ReportsPage.tsx';
 import { DisclosuresHubPage } from './pages/DisclosuresHubPage.tsx';
 import { GoldHubPage } from './pages/GoldHubPage.tsx';
+import { CalculatorEnginePage } from './pages/CalculatorEnginePage.tsx';
 import { VersionTimelinePage } from './pages/VersionTimelinePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 
@@ -89,6 +91,7 @@ export default function App() {
                   <Route path="/sectors" element={<SectorsPage />} />
                   <Route path="/technical" element={<TechnicalAnalysisPage />} />
                   <Route path="/fundamental" element={<FundamentalAnalysisPage />} />
+                  <Route path="/shariah" element={<ShariahCompliancePage />} />
                   <Route path="/economic" element={<EconomicIntelligencePage />} />
                   <Route path="/news" element={<NewsIntelligencePage />} />
                   <Route path="/scanner" element={<MarketScannerPage />} />
@@ -102,6 +105,7 @@ export default function App() {
                   <Route path="/reports" element={<ReportsPage />} />
                   <Route path="/disclosures" element={<DisclosuresHubPage />} />
                   <Route path="/gold" element={<GoldHubPage />} />
+                  <Route path="/calculators" element={<CalculatorEnginePage />} />
                   <Route path="/updates" element={<VersionTimelinePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="/index.html" element={<OverviewPage />} />

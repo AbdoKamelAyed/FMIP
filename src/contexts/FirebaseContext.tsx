@@ -67,7 +67,28 @@ interface FirebaseContextValue {
   }) => Promise<void>;
 }
 
+export const GLOBAL_MERGED_WATCHLIST_PRESET: WatchlistDoc = {
+  id: 'global-merged-leaders',
+  name: 'Global 9-Market Merged',
+  symbols: [
+    'COMI.EGX',
+    'TMGH.EGX',
+    'ADIB.EGX',
+    'AAPL.US',
+    'NVDA.US',
+    '2222.SR',
+    '1120.SR',
+    'EMAAR.DFM',
+    '300750.SZ',
+    '0700.HK',
+    '7203.T',
+    'RELIANCE.NS',
+    'AZN.L',
+  ],
+};
+
 const DEFAULT_WATCHLISTS: WatchlistDoc[] = [
+  GLOBAL_MERGED_WATCHLIST_PRESET,
   {
     id: 'egx30-core',
     name: 'EGX30 Core Leaders',
@@ -160,9 +181,14 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
-  const [watchlists, setWatchlists] = useState<WatchlistDoc[]>(() =>
-    readLocal('fmip_watchlists', DEFAULT_WATCHLISTS),
-  );
+  const [watchlists, setWatchlists] = useState<WatchlistDoc[]>(() => {
+    const saved = readLocal<WatchlistDoc[]>('fmip_watchlists', DEFAULT_WATCHLISTS);
+    const dismissed = localStorage.getItem('fmip_merged_wl_dismissed') === '1';
+    if (!dismissed && !saved.some((w) => w.id === GLOBAL_MERGED_WATCHLIST_PRESET.id)) {
+      return [GLOBAL_MERGED_WATCHLIST_PRESET, ...saved];
+    }
+    return saved;
+  });
   const [portfolios, setPortfolios] = useState<PortfolioItemInput[]>(() =>
     readLocal('fmip_portfolios', DEFAULT_PORTFOLIOS),
   );
@@ -362,6 +388,9 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const deleteWatchlist = async (id: string) => {
+    if (id === GLOBAL_MERGED_WATCHLIST_PRESET.id) {
+      localStorage.setItem('fmip_merged_wl_dismissed', '1');
+    }
     const next = watchlists.filter((w) => w.id !== id);
     setWatchlists(next);
     localStorage.setItem('fmip_watchlists', JSON.stringify(next));

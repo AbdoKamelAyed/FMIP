@@ -693,7 +693,7 @@ export async function fetchBrowserLiveNews(
         rawQuery.toLowerCase() === 'egypt economy or egx'));
   const cacheKey = `${region}:${rawQuery.toLowerCase()}`;
   const now = Date.now();
-  const ttlMs = opts.force ? 10_000 : 25_000;
+  const ttlMs = opts.force ? 4_000 : 15_000;
 
   const cached = browserNewsCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {

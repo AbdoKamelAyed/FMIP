@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronDown, Search, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
+import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
+import { inferMarketRegionFromSymbol } from '../../engines/shariahEngine.ts';
 import { CompanyLogo } from './CompanyLogo.tsx';
 import { formatRegionalPrice, formatSignedPct } from '../../utils/formatters.ts';
 import type { MarketRegion, StockSnapshot } from '../../shared/types.ts';
@@ -128,6 +130,7 @@ interface StockSearchBarProps {
   value?: string;
   onSelect?: (symbol: string) => void;
   includeBenchmarks?: boolean;
+  includeAllRegions?: boolean;
   placeholder?: string;
   className?: string;
 }
@@ -137,12 +140,15 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
   value,
   onSelect,
   includeBenchmarks = true,
+  includeAllRegions = false,
   placeholder,
   className = '',
 }) => {
   const navigate = useNavigate();
   const {
     stocks,
+    baseEgxStocks,
+    regionalStocksCache,
     overview,
     currency,
     language,
@@ -154,10 +160,25 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
   const usdEgp = overview?.usdEgpRate ?? 54.07;
   const activeBenchmarks = REGIONAL_BENCHMARKS[marketRegion] ?? REGIONAL_BENCHMARKS.EGX;
 
+  const searchableStocks = useMemo(() => {
+    if (!includeAllRegions) return stocks;
+    const map = new Map<string, StockSnapshot>();
+    for (const m of Object.values(INTERNATIONAL_MARKETS)) {
+      for (const s of m.stocks) map.set(s.symbol, s);
+    }
+    for (const list of Object.values(regionalStocksCache)) {
+      if (!list) continue;
+      for (const s of list) map.set(s.symbol, s);
+    }
+    for (const s of baseEgxStocks) map.set(s.symbol, s);
+    for (const s of stocks) map.set(s.symbol, s);
+    return Array.from(map.values());
+  }, [includeAllRegions, stocks, baseEgxStocks, regionalStocksCache]);
+
   const activeSym = value ?? selectedSymbol;
   const activeStock = useMemo(
-    () => stocks.find((s) => s.symbol === activeSym) ?? null,
-    [stocks, activeSym],
+    () => searchableStocks.find((s) => s.symbol === activeSym) ?? null,
+    [searchableStocks, activeSym],
   );
   const activeBench = useMemo(
     () =>
@@ -174,8 +195,15 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const results = useMemo(
-    () => filterInstrumentsByCodeOrName(stocks, query, includeBenchmarks, 14, marketRegion),
-    [stocks, query, includeBenchmarks, marketRegion],
+    () =>
+      filterInstrumentsByCodeOrName(
+        searchableStocks,
+        query,
+        includeBenchmarks,
+        includeAllRegions ? 20 : 14,
+        marketRegion,
+      ),
+    [searchableStocks, query, includeBenchmarks, includeAllRegions, marketRegion],
   );
 
   useEffect(() => {
@@ -301,14 +329,16 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
             <span>
               {query.trim()
                 ? `${results.length} matches for "${query.trim().toUpperCase()}"`
-                : `${marketRegion} Universe (${stocks.length} equities)`}
+                : includeAllRegions
+                  ? `All 9 Markets (${searchableStocks.length} equities)`
+                  : `${marketRegion} Universe (${stocks.length} equities)`}
             </span>
             <span>Enter ↵</span>
           </div>
           <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
             {results.length === 0 ? (
               <div className="p-3 text-xs text-slate-400 text-center">
-                {language === 'ar' ? 'لا توجد شركة مطابقة للكود' : `No matching ${marketRegion} code or company`}
+                {language === 'ar' ? 'لا توجد شركة مطابقة للكود' : `No matching ${includeAllRegions ? 'global' : marketRegion} code or company`}
               </div>
             ) : (
               results.map((item, idx) => (
@@ -336,6 +366,11 @@ export const StockSearchBar: React.FC<StockSearchBarProps> = ({
                           {item.code}
                         </span>
                         <span className="text-[10px] font-mono text-slate-400">{item.symbol}</span>
+                        {includeAllRegions && !item.isBenchmark && (
+                          <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700 px-1 rounded">
+                            {inferMarketRegionFromSymbol(item.symbol)}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
                         {language === 'ar' && item.nameAr ? item.nameAr : item.name}

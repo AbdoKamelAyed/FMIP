@@ -23,7 +23,7 @@ import { REGIONAL_VERIFIED_SOURCES } from '../data/newsSourcesData.ts';
 import { INITIAL_ANALYST_CALLS, scoreAnalystCalls } from '../engines/recommendationScorer.ts';
 import {
   aggregateDailyBars,
-  buildDailySessionReportPayload,
+  buildRegionalDailySessionReport,
   computeVolumeProfileBins,
 } from '../engines/sessionConclusion.ts';
 import { computeDescriptiveStats, computeLogReturns } from '../engines/statisticalAnalysis.ts';
@@ -905,7 +905,37 @@ export function resolveStaticApiEndpoint(
   }
 
   if (pathname === '/api/market/session-report') {
+    const rawRegion = String(search.get('region') ?? 'EGX').toUpperCase() as MarketRegion;
+    const region: MarketRegion = INTERNATIONAL_MARKETS[rawRegion] ? rawRegion : 'EGX';
+    const profile = INTERNATIONAL_MARKETS[region];
+
+    if (region !== 'EGX') {
+      const marketSchedule = computeMarketSchedule(region, new Date());
+      const stocks = profile.stocks;
+      const totalTurnoverLocal = stocks.reduce((sum, st) => sum + (st.dollarVolume ?? 0), 0);
+      const payload = buildRegionalDailySessionReport({
+        region,
+        marketSchedule,
+        asOfDate: getLatestTradingSessionDate(region),
+        benchmarkSymbol: profile.mainIndexSymbol,
+        benchmarkName: profile.mainIndexName,
+        benchmarkClose: profile.mainIndexClose,
+        benchmarkChangePct: profile.mainIndexChangePct,
+        exchangeName: profile.exchangeName,
+        currencyCode: profile.currencyCode,
+        rateToUsd: profile.rateToUsd,
+        usdEgp: usdEgpMacro,
+        advancers: profile.advancers,
+        decliners: profile.decliners,
+        totalTurnoverLocal,
+        sectors: profile.sectors,
+        stocks,
+      });
+      return { status: 200, data: payload };
+    }
+
     const schedule = computeEgxSessionSchedule();
+    const marketSchedule = computeMarketSchedule('EGX', new Date());
     const egx30Bars = archive.barsByKey.get('EGX30.INDX:1d') ?? [];
     const lastIdx = egx30Bars[egx30Bars.length - 1];
     const prevIdx = egx30Bars[egx30Bars.length - 2];
@@ -918,15 +948,22 @@ export function resolveStaticApiEndpoint(
     const decliners = active.filter((s) => s.changePercent < 0).length;
     const totalTurnoverEGP = archive.stocks.reduce((a, s) => a + s.dollarVolume, 0);
 
-    const payload = buildDailySessionReportPayload({
-      schedule,
-      asOfDate: archive.stocks[0]?.date ?? '2026-12-02',
-      egx30DayPct: idxPct,
-      egx30Close: lastIdx?.close ?? null,
+    const payload = buildRegionalDailySessionReport({
+      region: 'EGX',
+      marketSchedule,
+      egxSchedule: schedule,
+      asOfDate: archive.stocks[0]?.date ?? '2026-12-07',
+      benchmarkSymbol: 'EGX30.INDX',
+      benchmarkName: 'EGX 30',
+      benchmarkClose: lastIdx?.close ?? null,
+      benchmarkChangePct: idxPct,
+      exchangeName: profile.exchangeName,
+      currencyCode: 'EGP',
+      rateToUsd: usdEgpMacro,
+      usdEgp: usdEgpMacro,
       advancers,
       decliners,
-      totalTurnoverEGP,
-      usdEgp: usdEgpMacro,
+      totalTurnoverLocal: totalTurnoverEGP,
       sectors: archive.sectors,
       stocks: archive.stocks,
       egx0Feed: null,

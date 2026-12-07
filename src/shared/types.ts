@@ -650,12 +650,39 @@ export interface DailySessionReportEntry {
   highlights: { label: string; value: string }[];
 }
 
+export interface DailyReportMoverRow {
+  symbol: string;
+  code: string;
+  name: string;
+  sector: string;
+  close: number;
+  changePercent: number;
+  change5dPercent: number;
+  dollarVolume: number;
+  currency: string;
+  peRatio: number | null;
+}
+
 export interface DailySessionReportPayload {
+  region?: MarketRegion;
+  exchangeName?: string;
+  currencyCode?: string;
+  benchmarkSymbol?: string;
+  benchmarkName?: string;
+  benchmarkClose?: number | null;
+  benchmarkChangePct?: number;
   schedule: EgxSessionSchedule;
+  marketSchedule?: MarketScheduleInfo;
   phaseWindows: SessionPhaseWindow[];
   sessionProgressPct: number;
   conclusion: DailyConclusionSummary;
   sessionReports: DailySessionReportEntry[];
+  topGainers?: DailyReportMoverRow[];
+  topLosers?: DailyReportMoverRow[];
+  mostActive?: DailyReportMoverRow[];
+  sectors?: SectorSummary[];
+  shariahCompliantCount?: number;
+  totalUniverseCount?: number;
 }
 
 export interface MarketCalendarHoliday {
@@ -763,7 +790,18 @@ export interface LiveTickFrame {
     inrUsd: number;
     gbpUsd: number;
   };
-  equities: Record<string, { close: number; changePercent: number; volume: number }>;
+  equities: Record<
+    string,
+    {
+      close: number;
+      changePercent: number;
+      volume: number;
+      high?: number;
+      low?: number;
+      change?: number;
+      dollarVolume?: number;
+    }
+  >;
 }
 
 export interface ExchangeMechanismItem {

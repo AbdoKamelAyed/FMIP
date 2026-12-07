@@ -394,7 +394,10 @@ export const OverviewPage: React.FC = () => {
               <span className="text-[10px] font-mono text-sky-500 shrink-0">Liquidity</span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-              {overview.egx0Feed?.breadth.totalTurnoverEGPText ?? '4.82B EGP'}
+              {(overview.egx0Feed?.breadth.totalTurnoverEGPText ?? '4.82B EGP')
+                .replace(/\s+billion\b/gi, 'B')
+                .replace(/\s+million\b/gi, 'M')
+                .replace(/\s+trillion\b/gi, 'T')}
             </div>
             <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5 truncate tabular-nums">
               {overview.egx0Feed?.breadth.turnoverVsAverageText ?? '+14% vs 20D'}

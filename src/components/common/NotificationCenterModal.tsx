@@ -1,26 +1,33 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
   CheckCircle2,
-  ExternalLink,
-  Info,
-  Radio,
+  Newspaper,
   Send,
+  Smartphone,
+  Sparkles,
   Trash2,
+  TrendingUp,
   Volume2,
   VolumeX,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   AppNotification,
-  dispatchDesktopNotification,
+  getActiveNotificationServiceWorker,
+  loadNotificationPrefs,
   loadStoredNotifications,
+  NOTIFICATION_CHANGED_EVENT,
+  NotificationPrefs,
   playNotificationSound,
+  pushAppNotificationAndDispatch,
   requestDesktopNotificationPermission,
+  saveNotificationPrefs,
   saveStoredNotifications,
 } from '../../utils/notificationService.ts';
+import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 
 interface NotificationCenterProps {
@@ -34,81 +41,195 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
   onClose,
   onUnreadCountChange,
 }) => {
-  const { language } = useAppStore();
+  const navigate = useNavigate();
+  const { language, marketRegion, liveTicks, overview, regionSnapshot, news, stocks } = useAppStore();
   const isAr = language === 'ar';
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [permission, setPermission] = useState<NotificationPermission>('default');
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [swReady, setSwReady] = useState<boolean>(false);
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() => loadNotificationPrefs());
   const [testSentToast, setTestSentToast] = useState<string | null>(null);
+  const [composerOpen, setComposerOpen] = useState<boolean>(false);
+  const [customTitle, setCustomTitle] = useState<string>('');
+  const [customBody, setCustomBody] = useState<string>('');
+  const [customTarget, setCustomTarget] = useState<string>('/');
 
-  useEffect(() => {
+  const refreshState = () => {
     const list = loadStoredNotifications();
     setNotifications(list);
-    const unread = list.filter((n) => !n.read).length;
-    onUnreadCountChange?.(unread);
-
-    if ('Notification' in window) {
+    onUnreadCountChange?.(list.filter((n) => !n.read).length);
+    if (typeof window !== 'undefined' && 'Notification' in window) {
       setPermission(Notification.permission);
     }
-  }, [onUnreadCountChange]);
+  };
+
+  useEffect(() => {
+    refreshState();
+    void getActiveNotificationServiceWorker().then((reg) => {
+      setSwReady(Boolean(reg));
+    });
+    const onChanged = () => refreshState();
+    window.addEventListener(NOTIFICATION_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(NOTIFICATION_CHANGED_EVENT, onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) {
+      refreshState();
+      void getActiveNotificationServiceWorker().then((reg) => {
+        setSwReady(Boolean(reg));
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   const updateNotifications = (newList: AppNotification[]) => {
     setNotifications(newList);
     saveStoredNotifications(newList);
-    const unread = newList.filter((n) => !n.read).length;
-    onUnreadCountChange?.(unread);
+    onUnreadCountChange?.(newList.filter((n) => !n.read).length);
+  };
+
+  const updatePrefs = (patch: Partial<NotificationPrefs>) => {
+    const next = { ...prefs, ...patch };
+    setPrefs(next);
+    saveNotificationPrefs(next);
+  };
+
+  const showToast = (msg: string) => {
+    setTestSentToast(msg);
+    setTimeout(() => setTestSentToast(null), 4000);
   };
 
   const handleRequestPermission = async () => {
     const res = await requestDesktopNotificationPermission();
     setPermission(res);
+    const reg = await getActiveNotificationServiceWorker();
+    setSwReady(Boolean(reg));
     if (res === 'granted') {
-      dispatchDesktopNotification(
-        isAr ? 'تم تفعيل إشعارات FMIP بنجاح!' : 'FMIP Notifications Enabled!',
+      await pushAppNotificationAndDispatch(
         {
+          title: isAr ? 'تم تفعيل إشعارات FMIP للأندرويد بنجاح!' : 'FMIP Android & Desktop Notifications Enabled!',
+          titleAr: 'تم تفعيل إشعارات FMIP للأندرويد بنجاح!',
           body: isAr
-            ? 'ستصلك الآن تنبيهات التداول اللحظية والأخبار العاجلة مباشرة.'
-            : 'You will now receive second-by-second market alerts and breaking news directly.',
-          sound: soundEnabled,
+            ? 'ستصلك الآن تنبيهات التداول اللحظية والأخبار العاجلة مباشرة عبر عامل الخدمة.'
+            : 'Live market updates and breaking news will now be delivered via Service Worker notifications.',
+          bodyAr: 'ستصلك الآن تنبيهات التداول اللحظية والأخبار العاجلة مباشرة عبر عامل الخدمة.',
+          category: 'PLATFORM_UPDATE',
+          link: '/',
         },
+        { sound: prefs.soundEnabled },
       );
+      showToast(isAr ? 'تم تفعيل الإشعارات وعامل الخدمة بنجاح!' : 'Notifications & Service Worker enabled!');
     }
   };
 
-  const handleSendTestNotification = () => {
-    if (soundEnabled) {
-      playNotificationSound();
+  const handleSendTestNotification = async () => {
+    if (permission === 'default') {
+      const res = await requestDesktopNotificationPermission();
+      setPermission(res);
     }
 
-    const testNotif: AppNotification = {
-      id: `test-${Date.now()}`,
-      title: isAr ? '🔔 تنبيه تجريبي: إشعار فوري نشط' : '🔔 Test Alert: Instant Notification Active',
-      titleAr: '🔔 تنبيه تجريبي: إشعار فوري نشط',
-      body: isAr
-        ? 'تم التحقق من عمل نظام الإشعارات والصوت التفاعلي لأسواق وول ستريت وباقي الأسواق.'
-        : 'Verified: Audio chime, in-app dispatch, and desktop notification are working seamlessly.',
-      bodyAr: 'تم التحقق من عمل نظام الإشعارات والصوت التفاعلي لأسواق وول ستريت وباقي الأسواق.',
-      category: 'MARKET_ALERT',
-      timestamp: new Date().toISOString(),
-      read: false,
-    };
-
-    const updated = [testNotif, ...notifications];
-    updateNotifications(updated);
-
-    // Also trigger native desktop notification if allowed
-    dispatchDesktopNotification(testNotif.title, {
-      body: testNotif.body,
-      sound: false, // already played above
-    });
-
-    setTestSentToast(
-      isAr
-        ? 'تم إرسال إشعار تجريبي وتشغيل نغمة التنبيه بنجاح!'
-        : 'Test notification sent & audio chime played successfully!',
+    await pushAppNotificationAndDispatch(
+      {
+        title: isAr ? '🔔 تنبيه تجريبي: إشعار FMIP نشط' : '🔔 Test Alert: FMIP Notification Active',
+        titleAr: '🔔 تنبيه تجريبي: إشعار FMIP نشط',
+        body: isAr
+          ? 'تم إرسال الإشعار عبر Service Worker بنجاح مع دعم الاهتزاز ونغمة التنبيه على أندرويد.'
+          : 'Dispatched via Service Worker with vibration and audio chime for Android & desktop.',
+        bodyAr: 'تم إرسال الإشعار عبر Service Worker بنجاح مع دعم الاهتزاز ونغمة التنبيه على أندرويد.',
+        category: 'MARKET_ALERT',
+        link: '/',
+      },
+      { sound: prefs.soundEnabled },
     );
-    setTimeout(() => setTestSentToast(null), 4000);
+
+    showToast(
+      isAr
+        ? 'تم إرسال الإشعار بنجاح عبر عامل الخدمة!'
+        : 'Notification dispatched via Service Worker successfully!',
+    );
+  };
+
+  const handleSendLiveMarketPulse = async () => {
+    if (permission === 'default') {
+      const res = await requestDesktopNotificationPermission();
+      setPermission(res);
+    }
+    const profile = INTERNATIONAL_MARKETS[marketRegion];
+    const idxTick = liveTicks?.indices?.[marketRegion];
+    const idxPrice =
+      idxTick?.price ??
+      (marketRegion === 'EGX'
+        ? overview?.egx30Latest?.close ?? profile.mainIndexClose
+        : regionSnapshot?.mainIndexClose ?? profile.mainIndexClose);
+    const idxPct =
+      idxTick?.changePct ??
+      (marketRegion === 'EGX'
+        ? overview?.egx0Feed?.indices?.[0]?.dayPct ?? 0
+        : regionSnapshot?.mainIndexChangePct ?? profile.mainIndexChangePct);
+    const leader = [...stocks].sort((a, b) => b.changePercent - a.changePercent)[0];
+    const topNews = news[0]?.title;
+
+    const sign = idxPct >= 0 ? '+' : '';
+    const titleEn = `${profile.flag} ${profile.mainIndexName}: ${idxPrice.toLocaleString('en-US', { maximumFractionDigits: 2 })} (${sign}${idxPct.toFixed(2)}%)`;
+    const bodyEn = [
+      leader ? `Top Mover: ${leader.code} (${leader.changePercent >= 0 ? '+' : ''}${leader.changePercent.toFixed(2)}%)` : null,
+      topNews ? `Wire: ${topNews}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || `${profile.countryName} live session update ready in FMIP.`;
+
+    await pushAppNotificationAndDispatch(
+      {
+        title: titleEn,
+        titleAr: titleEn,
+        body: bodyEn,
+        bodyAr: bodyEn,
+        category: 'PRICE_SURGE',
+        link: '/reports',
+      },
+      { sound: prefs.soundEnabled },
+    );
+    showToast(
+      isAr
+        ? `تم إرسال نبض سوق ${marketRegion} إلى إشعارات الجهاز!`
+        : `Sent live ${marketRegion} market update notification!`,
+    );
+  };
+
+  const handleSendCustomUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = customTitle.trim();
+    const body = customBody.trim();
+    if (!title && !body) return;
+
+    if (permission === 'default') {
+      const res = await requestDesktopNotificationPermission();
+      setPermission(res);
+    }
+
+    await pushAppNotificationAndDispatch(
+      {
+        title: title || (isAr ? 'تحديث سوق FMIP' : 'FMIP Market Update'),
+        titleAr: title || 'تحديث سوق FMIP',
+        body: body || title,
+        bodyAr: body || title,
+        category: 'PLATFORM_UPDATE',
+        link: customTarget,
+      },
+      { sound: prefs.soundEnabled },
+    );
+
+    setCustomTitle('');
+    setCustomBody('');
+    setComposerOpen(false);
+    showToast(
+      isAr
+        ? 'تم إرسال إشعار التحديث المخصص إلى أندرويد!'
+        : 'Custom Android/PWA update notification dispatched!',
+    );
   };
 
   const markAllAsRead = () => {
@@ -120,13 +241,22 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
     updateNotifications([]);
   };
 
+  const handleNotificationClick = (notif: AppNotification) => {
+    const updated = notifications.map((n) => (n.id === notif.id ? { ...n, read: true } : n));
+    updateNotifications(updated);
+    if (notif.link) {
+      navigate(notif.link);
+      onClose();
+    }
+  };
+
   if (!isOpen) return null;
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] text-slate-800 dark:text-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
+      <div className="relative w-full max-w-lg bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-slate-800 dark:text-slate-100">
         {/* Header */}
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -134,24 +264,32 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
               <Bell className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <span>{isAr ? 'مركز التنبيهات والإشعارات اللحظية' : 'Live Notification Center'}</span>
+              <h3 className="text-sm font-bold flex items-center gap-2 flex-wrap">
+                <span>{isAr ? 'مركز إشعارات أندرويد والتنبيهات اللحظية' : 'Android & Live Notification Center'}</span>
                 {unreadCount > 0 && (
                   <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-rose-500 text-white rounded-full">
                     {unreadCount} {isAr ? 'جديد' : 'new'}
                   </span>
                 )}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {isAr
-                  ? 'إشعارات ثانية بثانية للأخبار العاجلة، أحداث الأسواق والتحديثات'
-                  : 'Second-by-second alerts for breaking market news & system updates'}
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Smartphone className="w-3 h-3 text-emerald-500 shrink-0" />
+                <span>
+                  {swReady
+                    ? isAr
+                      ? 'عامل الخدمة نشط لإشعارات أندرويد وسطح المكتب'
+                      : 'Service Worker active · Android & Desktop push ready'
+                    : isAr
+                      ? 'جارٍ تهيئة قناة إشعارات أندرويد...'
+                      : 'Preparing Android Service Worker channel...'}
+                </span>
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
+            aria-label="Close notifications"
             className="p-1 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-800"
           >
             <X className="w-4 h-4" />
@@ -159,51 +297,148 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
         </div>
 
         {/* Permission & Control Strip */}
-        <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500 dark:text-slate-400">
-              {isAr ? 'إشعارات المتصفح:' : 'Browser Notifications:'}
-            </span>
-            {permission === 'granted' ? (
-              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-500">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {isAr ? 'مفعلة' : 'Enabled'}
+        <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border-b border-slate-100 dark:border-slate-800 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-slate-500 dark:text-slate-400">
+                {isAr ? 'إذن الإشعارات:' : 'OS Permission:'}
               </span>
-            ) : (
+              {permission === 'granted' ? (
+                <span className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-500 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {isAr ? 'مفعلة' : 'Granted'}
+                </span>
+              ) : permission === 'denied' ? (
+                <span className="font-mono text-[11px] text-rose-500">
+                  {isAr ? 'محظورة من إعدادات المتصفح' : 'Blocked (enable in browser site settings)'}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleRequestPermission()}
+                  className="px-2.5 py-1 font-medium text-[11px] bg-sky-600 hover:bg-sky-500 text-white rounded shadow-sm"
+                >
+                  {isAr ? 'تفعيل إشعارات أندرويد' : 'Enable Android Notifications'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleRequestPermission}
-                className="px-2 py-0.5 font-medium text-[11px] bg-sky-600 hover:bg-sky-500 text-white rounded shadow-sm"
+                onClick={() => updatePrefs({ soundEnabled: !prefs.soundEnabled })}
+                className={`p-1.5 rounded border text-[11px] flex items-center gap-1 ${
+                  prefs.soundEnabled
+                    ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-400'
+                }`}
+                title={prefs.soundEnabled ? 'Audio chime enabled' : 'Audio chime muted'}
               >
-                {isAr ? 'تفعيل الإشعارات' : 'Enable Permission'}
+                {prefs.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span className="text-[10px]">{isAr ? 'نغمة' : 'Chime'}</span>
               </button>
-            )}
+
+              <button
+                type="button"
+                onClick={() => void handleSendTestNotification()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded shadow-sm transition"
+              >
+                <Send className="w-3 h-3" />
+                <span>{isAr ? 'اختبار إشعار' : 'Test Alert'}</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              className={`p-1.5 rounded border text-[11px] flex items-center gap-1 ${
-                soundEnabled
-                  ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-400'
-              }`}
-              title={soundEnabled ? 'Audio chime enabled' : 'Audio chime muted'}
-            >
-              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span className="text-[10px]">{isAr ? 'نغمة التنبيه' : 'Chime'}</span>
-            </button>
+          {/* Quick Update Actions + Auto-Push Toggles */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70 dark:border-slate-800/80">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={prefs.autoBreakingNews}
+                  onChange={(e) => updatePrefs({ autoBreakingNews: e.target.checked })}
+                  className="accent-sky-500 rounded"
+                />
+                <Newspaper className="w-3 h-3 text-rose-400" />
+                <span>{isAr ? 'تحديثات الأخبار تلقائياً' : 'Auto News Push'}</span>
+              </label>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={prefs.autoMarketAlerts}
+                  onChange={(e) => updatePrefs({ autoMarketAlerts: e.target.checked })}
+                  className="accent-sky-500 rounded"
+                />
+                <TrendingUp className="w-3 h-3 text-emerald-400" />
+                <span>{isAr ? 'تنبيهات السوق تلقائياً' : 'Auto Market Alerts'}</span>
+              </label>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleSendTestNotification}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded shadow-sm transition"
-            >
-              <Send className="w-3 h-3" />
-              <span>{isAr ? 'تجربة إشعار فوري' : 'Test Notification'}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleSendLiveMarketPulse()}
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-sky-500/40 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>{isAr ? 'إرسال تحديث السوق الآن' : 'Send Market Update'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setComposerOpen((v) => !v)}
+                className="px-2 py-1 text-[11px] font-medium rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {composerOpen ? (isAr ? 'إخفاء' : 'Hide') : isAr ? 'إشعار مخصص' : 'Custom Update'}
+              </button>
+            </div>
           </div>
+
+          {/* Custom Android Notification Update Composer */}
+          {composerOpen && (
+            <form
+              onSubmit={(e) => void handleSendCustomUpdate(e)}
+              className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B1120] space-y-2"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder={isAr ? 'عنوان الإشعار...' : 'Update title (e.g. COMI Target Hit)...'}
+                  className="sm:col-span-2 px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+                />
+                <select
+                  aria-label="Notification destination route"
+                  value={customTarget}
+                  onChange={(e) => setCustomTarget(e.target.value)}
+                  className="px-2 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+                >
+                  <option value="/">{isAr ? 'لوحة السوق' : 'Overview'}</option>
+                  <option value="/news">{isAr ? 'الأخبار العاجلة' : 'Breaking News'}</option>
+                  <option value="/stocks">{isAr ? 'الأسهم' : 'Stocks'}</option>
+                  <option value="/watchlists">{isAr ? 'قائمة المتابعة' : 'Watchlists'}</option>
+                  <option value="/reports">{isAr ? 'التقارير اليومية' : 'Daily Reports'}</option>
+                  <option value="/shariah">{isAr ? 'الأسهم الشرعية' : 'AAOIFI Shariah'}</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customBody}
+                  onChange={(e) => setCustomBody(e.target.value)}
+                  placeholder={isAr ? 'نص تحديث الإشعار...' : 'Notification update message...'}
+                  className="flex-1 px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{isAr ? 'إرسال' : 'Send'}</span>
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Toast confirmation */}
@@ -222,7 +457,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
               <p>{isAr ? 'لا توجد إشعارات حالياً' : 'No notifications yet'}</p>
               <button
                 type="button"
-                onClick={handleSendTestNotification}
+                onClick={() => void handleSendTestNotification()}
                 className="text-sky-400 underline hover:text-sky-300"
               >
                 {isAr ? 'اضغط لإرسال إشعار تجريبي' : 'Click here to send a test notification'}
@@ -230,9 +465,11 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
             </div>
           ) : (
             notifications.map((notif) => (
-              <div
+              <button
                 key={notif.id}
-                className={`p-3 rounded-lg transition-all space-y-1 ${
+                type="button"
+                onClick={() => handleNotificationClick(notif)}
+                className={`w-full text-start p-3 rounded-lg transition-all space-y-1 ${
                   notif.read
                     ? 'hover:bg-slate-50 dark:hover:bg-slate-800/30 opacity-80'
                     : 'bg-sky-500/5 hover:bg-sky-500/10 border-s-2 border-sky-500'
@@ -266,7 +503,7 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                   {isAr ? notif.bodyAr || notif.body : notif.body}
                 </p>
-              </div>
+              </button>
             ))
           )}
         </div>

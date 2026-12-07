@@ -11,6 +11,7 @@ import {
   formatRegionalPrice,
 } from '../utils/formatters.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import { deriveShariahInputsFromStock, evaluateAaoifiStandard21 } from '../engines/shariahEngine.ts';
 
 type FundamentalTab = 'VALUATION' | 'DIVIDENDS';
 type CoverageFilter = 'ALL' | 'COMPLETE' | 'HIGH_YIELD';
@@ -446,6 +447,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
                   <th className="text-end px-3 py-2 font-medium">EPS</th>
                   <th className="text-end px-3 py-2 font-medium">Dividend Yield %</th>
                   <th className="text-end px-3 py-2 font-medium">Market Cap</th>
+                  <th className="text-end px-3 py-2 font-medium">AAOIFI Shariah</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -482,6 +484,24 @@ export const FundamentalAnalysisPage: React.FC = () => {
                       {s.marketCap > 0
                         ? formatRegionalCompact(s.marketCap, s.currency, currency, usdEgp)
                         : '—'}
+                    </td>
+                    <td className="px-3 py-2 text-end font-mono text-[11px] whitespace-nowrap">
+                      {(() => {
+                        const sh = evaluateAaoifiStandard21(deriveShariahInputsFromStock(s));
+                        return (
+                          <span
+                            className={
+                              sh.status === 'COMPLIANT'
+                                ? 'text-emerald-500 font-semibold'
+                                : sh.status === 'REVIEW_REQUIRED'
+                                  ? 'text-amber-500 font-semibold'
+                                  : 'text-rose-500'
+                            }
+                          >
+                            {sh.status === 'COMPLIANT' ? 'Compliant' : sh.status === 'REVIEW_REQUIRED' ? 'Watch' : 'Excluded'}
+                          </span>
+                        );
+                      })()}
                     </td>
                   </tr>
                 ))}
