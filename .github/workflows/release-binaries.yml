@@ -1,0 +1,215 @@
+name: Build & Publish Native Releases (.EXE & .APK)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag (e.g. v2.6.0). Leave blank to use package.json version.'
+        required: false
+        default: ''
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-binaries-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android-apk:
+    name: Build Android APK (Capacitor + Gradle)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          RAW_TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [[ "$RAW_TAG" == v* ]]; then
+            VER="${RAW_TAG#v}"
+            TAG="$RAW_TAG"
+          else
+            VER="$PKG_VER"
+            TAG="v$PKG_VER"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web assets (dist/)
+        run: npm run build
+
+      - name: Add Capacitor Android project and sync web bundle
+        run: |
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Compile Android APK via Gradle
+        run: |
+          mkdir -p release-mobile
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android.apk"
+
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.ANDROID_KEYSTORE_PASS }}" ]; then
+            ./gradlew assembleRelease --no-daemon
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+            "$APKSIGNER" sign \
+              --ks release.keystore \
+              --ks-pass "pass:${{ secrets.ANDROID_KEYSTORE_PASS }}" \
+              --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS || 'fmip' }}" \
+              --key-pass "pass:${{ secrets.ANDROID_KEY_PASS || secrets.ANDROID_KEYSTORE_PASS }}" \
+              --out "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android-signed.apk" \
+              app/build/outputs/apk/release/app-release-unsigned.apk
+            rm -f release.keystore
+          fi
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmip-android-apk
+          path: release-mobile/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  build-desktop-exe:
+    name: Build Windows Electron App (.exe Setup & Portable)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          RAW_TAG="${{ inputs.tag_name || github.ref_name }}"
+          if [[ "$RAW_TAG" == v* ]]; then
+            VER="${RAW_TAG#v}"
+          else
+            VER="$PKG_VER"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web bundle (dist/)
+        run: npm run build
+
+      - name: Package Windows .exe (NSIS Installer + Portable)
+        shell: bash
+        run: |
+          npm install --no-save electron@^35.0.0 electron-builder@^25.1.8
+          npx electron-builder --win nsis portable --config electron/electron-builder.json --publish never -c.extraMetadata.version="${{ steps.meta.outputs.version }}"
+
+      - name: Upload Windows .exe artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmip-windows-exe
+          path: |
+            release-desktop/*.exe
+            release-desktop/*.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-github-release:
+    name: Publish GitHub Release
+    needs: [build-android-apk, build-desktop-exe]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve Release Tag
+        id: rel
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          if [ -n "${{ inputs.tag_name }}" ]; then
+            TAG="${{ inputs.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v${PKG_VER}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Android & Desktop binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Collect binaries & compute SHA-256 checksums
+        run: |
+          mkdir -p dist-release
+          find release-assets -type f \( -name "*.apk" -o -name "*.exe" -o -name "*.dmg" -o -name "*.AppImage" \) -exec cp {} dist-release/ \;
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist-release
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: FMIP Financial Terminal ${{ steps.rel.outputs.tag }}
+          prerelease: ${{ inputs.prerelease || false }}
+          generate_release_notes: true
+          body: |
+            ### FMIP — Financial Market Intelligence Platform (${{ steps.rel.outputs.tag }})
+
+            Included standalone installers built automatically via GitHub Actions:
+            - **Windows Installer (`FMIP-Setup-*.exe`)**: Full desktop installation with Start Menu shortcuts.
+            - **Windows Portable (`FMIP-Portable-*.exe`)**: Zero-install standalone executable.
+            - **Android App (`FMIP-*-android.apk`)**: Standalone Capacitor Android APK.
+
+            Verify integrity with `SHA256SUMS.txt`. Download directly inside the FMIP web app at `/updates`.
+          files: |
+            dist-release/*.exe
+            dist-release/*.apk
+            dist-release/SHA256SUMS.txt

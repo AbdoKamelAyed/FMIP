@@ -94,13 +94,14 @@ service cloud.firestore {
 
     function isValidSiteSettings(data) {
       return data.keys().hasAll(['siteMode', 'cacheTtlSeconds', 'guiderEnabled', 'guiderVersion', 'bannerMessageEn', 'bannerMessageAr', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['siteMode', 'cacheTtlSeconds', 'guiderEnabled', 'guiderVersion', 'bannerMessageEn', 'bannerMessageAr', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['siteMode', 'cacheTtlSeconds', 'guiderEnabled', 'guiderVersion', 'bannerMessageEn', 'bannerMessageAr', 'githubRepo', 'updatedBy', 'updatedAt'])
         && data.siteMode in ['LIVE', 'MAINTENANCE']
         && data.cacheTtlSeconds is number && data.cacheTtlSeconds >= 10 && data.cacheTtlSeconds <= 3600
         && data.guiderEnabled is bool
         && data.guiderVersion is string && data.guiderVersion.size() >= 1 && data.guiderVersion.size() <= 20
         && data.bannerMessageEn is string && data.bannerMessageEn.size() <= 200
         && data.bannerMessageAr is string && data.bannerMessageAr.size() <= 200
+        && (!('githubRepo' in data) || (data.githubRepo is string && data.githubRepo.size() <= 120 && data.githubRepo.matches('^[A-Za-z0-9._\\-/]*$')))
         && isValidId(data.updatedBy)
         && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;

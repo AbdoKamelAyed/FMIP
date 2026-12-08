@@ -78,6 +78,7 @@ export const AdminWorkspacePage: React.FC = () => {
   const [guiderVersion, setGuiderVersion] = useState<string>(siteSettings.guiderVersion);
   const [bannerEn, setBannerEn] = useState<string>(siteSettings.bannerMessageEn);
   const [bannerAr, setBannerAr] = useState<string>(siteSettings.bannerMessageAr);
+  const [githubRepo, setGithubRepo] = useState<string>(siteSettings.githubRepo ?? '');
   const [savingSettings, setSavingSettings] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
 
@@ -88,6 +89,7 @@ export const AdminWorkspacePage: React.FC = () => {
     setGuiderVersion(siteSettings.guiderVersion);
     setBannerEn(siteSettings.bannerMessageEn);
     setBannerAr(siteSettings.bannerMessageAr);
+    setGithubRepo(siteSettings.githubRepo ?? '');
   }, [siteSettings]);
 
   const fetchAuthStatus = useCallback(async () => {
@@ -246,17 +248,23 @@ export const AdminWorkspacePage: React.FC = () => {
         guiderVersion,
         bannerMessageEn: bannerEn,
         bannerMessageAr: bannerAr,
+        githubRepo,
       });
 
       if (adminToken) {
-        await fetch('/api/admin/settings', {
+        const res = await fetch('/api/admin/settings', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${adminToken}`,
           },
-          body: JSON.stringify({ siteMode, cacheTtlSeconds }),
+          body: JSON.stringify({ siteMode, cacheTtlSeconds, githubRepo }),
         });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          setSavedNotice(errJson.error ?? (isAr ? 'تنسيق مستودع GitHub غير صالح.' : 'Invalid GitHub repo format.'));
+          return;
+        }
         await fetchTelemetry(adminToken);
       }
       await refreshSiteSettings();
@@ -808,6 +816,32 @@ export const AdminWorkspacePage: React.FC = () => {
                 placeholder={isAr ? 'رسالة بالإنجليزية اختيارية...' : 'Optional English notice...'}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-github-repo-input"
+                className="block font-medium text-slate-600 dark:text-slate-300 mb-1"
+              >
+                {isAr
+                  ? 'مستودع GitHub لإصدارات التطبيق (.exe / .apk)'
+                  : 'GitHub Releases Repository (owner/repo)'}
+              </label>
+              <input
+                id="admin-github-repo-input"
+                type="text"
+                dir="ltr"
+                value={githubRepo}
+                onChange={(e) => setGithubRepo(e.target.value)}
+                maxLength={120}
+                placeholder="owner/fmip-terminal"
+                className="w-full px-3 py-2 bg-slate-50 dark:bg-[#0b1120] border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-white"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                {isAr
+                  ? 'يربط صفحة التنزيلات (/updates) تلقائياً بإصدارات GitHub Releases الخاصة بك.'
+                  : 'Connects /updates Download Center directly to your published GitHub Releases.'}
+              </p>
             </div>
 
             <button

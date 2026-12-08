@@ -1,7 +1,10 @@
 {
-  "name": "react-example",
+  "name": "fmip-terminal",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.6.0",
+  "description": "FMIP — Financial Market Intelligence Platform",
+  "author": "FMIP",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

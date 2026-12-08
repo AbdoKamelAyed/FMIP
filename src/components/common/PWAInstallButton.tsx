@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Download, HelpCircle, Monitor, Smartphone, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { CheckCircle2, Download, HelpCircle, Monitor, Package, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../../utils/usePWAInstall.ts';
 import { useAppStore } from '../../store/useAppStore.ts';
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+  const navigate = useNavigate();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { language } = useAppStore();
   const isAr = language === 'ar';
@@ -159,10 +161,31 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
               </div>
             )}
 
+            <div className="p-3 rounded-lg bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Package className="w-4 h-4 text-sky-500 shrink-0" />
+                <span className="text-slate-700 dark:text-slate-200 truncate">
+                  {isAr
+                    ? 'هل تبحث عن ملف .EXE أو .APK؟'
+                    : 'Looking for Windows .EXE or Android .APK?'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalOpen(false);
+                  navigate('/updates');
+                }}
+                className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-semibold shrink-0"
+              >
+                {isAr ? 'مركز التحميلات' : 'Open Downloads'}
+              </button>
+            </div>
+
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1 font-mono">
                 <HelpCircle className="w-3 h-3 text-sky-400" />
-                <span>PWA Manifest v2.5</span>
+                <span>PWA &amp; GitHub Releases v2.6</span>
               </span>
               <button
                 type="button"

@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
@@ -44,6 +45,14 @@ import {
   mergeLiveQuoteIfMarketOpen,
 } from './src/engines/marketCalendar.ts';
 import { INTERNATIONAL_MARKETS } from './src/data/internationalMarketsData.ts';
+import {
+  buildTarGzBuffer,
+  normalizeGithubReleases,
+  parseGithubRepoSlug,
+  type NormalizedGithubRelease,
+  type RawGithubReleaseInput,
+  type TarFileEntry,
+} from './src/engines/githubReleases.ts';
 import type {
   CompanyProfilePayload,
   LiveSessionPayload,
@@ -69,6 +78,7 @@ async function startServer() {
     apiRequestsCount: 0,
     siteMode: 'LIVE' as 'LIVE' | 'MAINTENANCE',
     cacheTtlSeconds: 30,
+    githubRepo: parseGithubRepoSlug(process.env.GITHUB_REPO ?? '') ?? '',
   };
   app.use('/api', (_req, _res, next) => {
     serverTelemetry.apiRequestsCount += 1;
@@ -439,6 +449,7 @@ async function startServer() {
       wsClientsActive: wss.clients.size,
       siteMode: serverTelemetry.siteMode,
       cacheTtlSeconds: serverTelemetry.cacheTtlSeconds,
+      githubRepo: serverTelemetry.githubRepo,
       stocksCount: archive.stocks.length,
       marketsOpenCount,
       totalMarketsCount: Object.keys(schedules).length,
@@ -462,13 +473,234 @@ async function startServer() {
     const cacheTtlSeconds = Number.isFinite(rawTtl)
       ? Math.min(3600, Math.max(10, Math.round(rawTtl)))
       : 30;
+    if (typeof req.body?.githubRepo === 'string') {
+      const trimmedRepo = req.body.githubRepo.trim();
+      if (!trimmedRepo) {
+        serverTelemetry.githubRepo = '';
+      } else {
+        const parsedSlug = parseGithubRepoSlug(trimmedRepo);
+        if (!parsedSlug) {
+          res.status(400).json({ error: 'Invalid GitHub repository format. Use owner/repo.' });
+          return;
+        }
+        serverTelemetry.githubRepo = parsedSlug;
+      }
+    }
     serverTelemetry.siteMode = siteMode;
     serverTelemetry.cacheTtlSeconds = cacheTtlSeconds;
     res.json({
       ok: true,
       siteMode: serverTelemetry.siteMode,
       cacheTtlSeconds: serverTelemetry.cacheTtlSeconds,
+      githubRepo: serverTelemetry.githubRepo,
     });
+  });
+
+  app.get('/api/public/site-config', (_req, res) => {
+    res.json({
+      siteMode: serverTelemetry.siteMode,
+      cacheTtlSeconds: serverTelemetry.cacheTtlSeconds,
+      githubRepo: serverTelemetry.githubRepo,
+    });
+  });
+
+  // Live GitHub Releases API Resolver (.exe + .apk + release notes)
+  const githubReleaseCache = new Map<
+    string,
+    { releases: NormalizedGithubRelease[]; statusMessage: string; expiresAt: number }
+  >();
+
+  app.get('/api/releases/github', async (req, res) => {
+    const explicitRaw = typeof req.query.repo === 'string' ? req.query.repo.trim() : '';
+    const force = req.query.force === '1';
+
+    let slug: string | null = null;
+    if (explicitRaw) {
+      slug = parseGithubRepoSlug(explicitRaw);
+      if (!slug) {
+        res.status(400).json({
+          configured: false,
+          repo: null,
+          releases: [],
+          latestRelease: null,
+          error: 'Invalid GitHub repository format. Expected "owner/repo" or "https://github.com/owner/repo".',
+        });
+        return;
+      }
+    } else if (serverTelemetry.githubRepo) {
+      slug = serverTelemetry.githubRepo;
+    } else if (process.env.GITHUB_REPO) {
+      slug = parseGithubRepoSlug(process.env.GITHUB_REPO);
+    }
+
+    if (!slug) {
+      res.json({
+        configured: false,
+        repo: null,
+        releases: [],
+        latestRelease: null,
+        workflowPath: '.github/workflows/release-binaries.yml',
+        statusMessage:
+          'No GitHub repository connected yet. Enter owner/repo below (or configure it in Admin Workspace) to load published .exe & .apk releases.',
+      });
+      return;
+    }
+
+    const cached = !force ? githubReleaseCache.get(slug) : undefined;
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({
+        configured: true,
+        repo: slug,
+        releasesUrl: `https://github.com/${slug}/releases`,
+        actionsUrl: `https://github.com/${slug}/actions/workflows/release-binaries.yml`,
+        releases: cached.releases,
+        latestRelease: cached.releases[0] ?? null,
+        statusMessage: cached.statusMessage,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'FMIP-Terminal-Release-Client/2.6',
+      };
+      const ghToken = (process.env.GITHUB_TOKEN ?? '').trim();
+      if (ghToken) {
+        headers.Authorization = `Bearer ${ghToken}`;
+      }
+
+      const ghRes = await fetch(`https://api.github.com/repos/${slug}/releases?per_page=8`, {
+        headers,
+        signal: AbortSignal.timeout(6500),
+      });
+
+      if (ghRes.status === 404) {
+        res.json({
+          configured: true,
+          repo: slug,
+          releasesUrl: `https://github.com/${slug}/releases`,
+          actionsUrl: `https://github.com/${slug}/actions/workflows/release-binaries.yml`,
+          releases: [],
+          latestRelease: null,
+          statusMessage: `Repository ${slug} was not found or is private. Verify the owner/repo name or push the repository first.`,
+        });
+        return;
+      }
+
+      if (!ghRes.ok) {
+        res.json({
+          configured: true,
+          repo: slug,
+          releasesUrl: `https://github.com/${slug}/releases`,
+          actionsUrl: `https://github.com/${slug}/actions/workflows/release-binaries.yml`,
+          releases: [],
+          latestRelease: null,
+          statusMessage: `GitHub API returned HTTP ${ghRes.status}. Open ${slug}/releases directly to inspect binaries.`,
+        });
+        return;
+      }
+
+      const rawReleases = (await ghRes.json()) as RawGithubReleaseInput[];
+      const releases = normalizeGithubReleases(rawReleases);
+      const latest = releases[0] ?? null;
+      const statusMessage =
+        releases.length === 0
+          ? `Connected to ${slug}, but no GitHub Releases have been published yet. Push tag v2.6.0 to build and publish .exe and .apk binaries.`
+          : `Loaded ${releases.length} GitHub Release(s) from ${slug}.`;
+
+      githubReleaseCache.set(slug, {
+        releases,
+        statusMessage,
+        expiresAt: Date.now() + 120_000,
+      });
+
+      res.json({
+        configured: true,
+        repo: slug,
+        releasesUrl: `https://github.com/${slug}/releases`,
+        actionsUrl: `https://github.com/${slug}/actions/workflows/release-binaries.yml`,
+        releases,
+        latestRelease: latest,
+        statusMessage,
+        cached: false,
+      });
+    } catch (err) {
+      res.json({
+        configured: true,
+        repo: slug,
+        releasesUrl: `https://github.com/${slug}/releases`,
+        actionsUrl: `https://github.com/${slug}/actions/workflows/release-binaries.yml`,
+        releases: [],
+        latestRelease: null,
+        statusMessage:
+          err instanceof Error
+            ? `Unable to reach GitHub API (${err.message}).`
+            : 'Unable to reach GitHub API.',
+      });
+    }
+  });
+
+  // Downloadable Electron + Capacitor Android + GitHub Actions Release Kit (.tar.gz)
+  app.get('/api/releases/packaging-kit', (_req, res) => {
+    const rootDir = process.cwd();
+    const candidateFiles: { rel: string; mode?: number }[] = [
+      { rel: 'package.json' },
+      { rel: 'electron/main.cjs' },
+      { rel: 'electron/preload.cjs' },
+      { rel: 'electron/electron-builder.json' },
+      { rel: 'capacitor.config.ts' },
+      { rel: 'twa-manifest.json' },
+      { rel: 'scripts/build-android-apk.sh', mode: 0o755 },
+      { rel: '.github/workflows/release-binaries.yml' },
+      { rel: '.github/workflows/ci-deploy.yml' },
+      { rel: 'public/icon.svg' },
+      { rel: 'public/pwa-192x192.png' },
+      { rel: 'public/pwa-512x512.png' },
+    ];
+
+    const entries: TarFileEntry[] = [];
+    for (const item of candidateFiles) {
+      const fullPath = path.resolve(rootDir, item.rel);
+      if (fullPath.startsWith(rootDir) && fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+        entries.push({
+          path: item.rel.replace(/\\/g, '/'),
+          content: fs.readFileSync(fullPath),
+          mode: item.mode ?? 0o644,
+        });
+      }
+    }
+
+    const readmeGuide = [
+      '# FMIP v2.6.0 — Desktop (.exe) & Android (.apk) Release Kit',
+      '',
+      '1. Push this repository to GitHub (e.g. https://github.com/<owner>/<repo>).',
+      '2. Tag and push a release:',
+      '     git tag v2.6.0 && git push origin v2.6.0',
+      '3. GitHub Actions (.github/workflows/release-binaries.yml) automatically builds:',
+      '     - FMIP-Setup-2.6.0.exe (Windows NSIS Installer)',
+      '     - FMIP-Portable-2.6.0.exe (Windows Portable)',
+      '     - FMIP-2.6.0-android.apk (Android Capacitor APK)',
+      '     - SHA256SUMS.txt',
+      '   and attaches them to GitHub Releases.',
+      '4. Connect your <owner>/<repo> in FMIP (/updates or /admin) so users can download .exe & .apk straight from the site.',
+      '',
+    ].join('\n');
+    entries.push({
+      path: 'RELEASE_KIT_README.md',
+      content: Buffer.from(readmeGuide, 'utf8'),
+      mode: 0o644,
+    });
+
+    const tarGz = buildTarGzBuffer(entries);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="fmip-v2.6.0-release-kit.tar.gz"',
+    );
+    res.setHeader('Content-Length', String(tarGz.length));
+    res.send(tarGz);
   });
 
   // API Health & Provider Registry

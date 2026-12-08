@@ -2,6 +2,7 @@
   "appId": "com.fmip.terminal",
   "productName": "FMIP Financial Terminal",
   "copyright": "Copyright © 2026 FMIP",
+  "asar": true,
   "directories": {
     "output": "release-desktop",
     "buildResources": "public"
@@ -9,19 +10,39 @@
   "files": [
     "dist/**/*",
     "electron/**/*",
-    "public/pwa-512x512.png",
-    "package.json"
+    "public/**/*",
+    "package.json",
+    "!public/assets/aistudio/**/*"
   ],
   "win": {
-    "target": ["nsis", "portable"],
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
     "icon": "public/pwa-512x512.png"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "artifactName": "FMIP-Setup-${version}.${ext}"
+  },
+  "portable": {
+    "artifactName": "FMIP-Portable-${version}.${ext}"
   },
   "mac": {
     "target": ["dmg", "zip"],
-    "category": "public.app-category.finance"
+    "category": "public.app-category.finance",
+    "artifactName": "FMIP-${version}-${arch}.${ext}"
   },
   "linux": {
     "target": ["AppImage", "deb"],
-    "category": "Office"
+    "category": "Office",
+    "artifactName": "FMIP-${version}-${arch}.${ext}"
   }
 }

@@ -90,6 +90,7 @@ export interface SiteSettingsDoc {
   guiderVersion: string;
   bannerMessageEn: string;
   bannerMessageAr: string;
+  githubRepo: string;
   updatedAtLabel?: string;
 }
 
@@ -100,6 +101,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettingsDoc = {
   guiderVersion: 'v2.6',
   bannerMessageEn: '',
   bannerMessageAr: '',
+  githubRepo: '',
 };
 
 interface FirebaseContextValue {
@@ -341,6 +343,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           guiderVersion: String(d.guiderVersion ?? 'v2.6'),
           bannerMessageEn: String(d.bannerMessageEn ?? ''),
           bannerMessageAr: String(d.bannerMessageAr ?? ''),
+          githubRepo: String(d.githubRepo ?? ''),
           updatedAtLabel: d.updatedAt?.toDate
             ? d.updatedAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
             : undefined,
@@ -658,6 +661,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       guiderVersion: settings.guiderVersion.trim().slice(0, 20) || 'v2.6',
       bannerMessageEn: settings.bannerMessageEn.trim().slice(0, 200),
       bannerMessageAr: settings.bannerMessageAr.trim().slice(0, 200),
+      githubRepo: (settings.githubRepo ?? '').trim().slice(0, 120),
       updatedAtLabel: new Date().toISOString().slice(0, 16).replace('T', ' '),
     };
     setSiteSettings(clean);
@@ -672,6 +676,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           guiderVersion: clean.guiderVersion,
           bannerMessageEn: clean.bannerMessageEn,
           bannerMessageAr: clean.bannerMessageAr,
+          githubRepo: clean.githubRepo,
           updatedBy: user.uid,
           updatedAt: serverTimestamp(),
         });
