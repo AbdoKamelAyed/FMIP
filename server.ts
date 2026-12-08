@@ -53,6 +53,11 @@ import {
   type RawGithubReleaseInput,
   type TarFileEntry,
 } from './src/engines/githubReleases.ts';
+import {
+  getReleaseMimeType,
+  isSafeReleaseFilename,
+  scanLocalReleasesDirectory,
+} from './src/engines/localReleases.ts';
 import type {
   CompanyProfilePayload,
   LiveSessionPayload,
@@ -701,6 +706,32 @@ async function startServer() {
     );
     res.setHeader('Content-Length', String(tarGz.length));
     res.send(tarGz);
+  });
+
+  // Enumerate compiled native application packages stored in releases/ (.exe, .apk, .zip, SHA256SUMS)
+  app.get('/api/releases/local', (_req, res) => {
+    const releasesDir = path.resolve(process.cwd(), 'releases');
+    const manifest = scanLocalReleasesDirectory(releasesDir, '2.6.0');
+    res.json(manifest);
+  });
+
+  // Stream compiled installer/package binary directly from releases/
+  app.get('/api/releases/download/:filename', (req, res) => {
+    const requested = String(req.params.filename ?? '').trim();
+    if (!isSafeReleaseFilename(requested)) {
+      res.status(400).json({ error: 'Invalid release package filename.' });
+      return;
+    }
+    const releasesDir = path.resolve(process.cwd(), 'releases');
+    const resolved = path.resolve(releasesDir, requested);
+    if (!resolved.startsWith(releasesDir + path.sep) || !fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      res.status(404).json({ error: `Release package "${requested}" was not found.` });
+      return;
+    }
+
+    res.setHeader('Content-Type', getReleaseMimeType(requested));
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.download(resolved, requested);
   });
 
   // API Health & Provider Registry

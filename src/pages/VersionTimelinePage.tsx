@@ -69,6 +69,40 @@ interface GithubReleasesApiResponse {
   error?: string;
 }
 
+interface LocalReleasePackageDto {
+  fileName: string;
+  platform: string;
+  kind:
+    | 'WINDOWS_EXE_INSTALLER'
+    | 'WINDOWS_EXE_PORTABLE'
+    | 'WINDOWS_ZIP'
+    | 'ANDROID_APK'
+    | 'CHECKSUMS'
+    | 'OTHER';
+  titleEn: string;
+  titleAr: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  sha256: string;
+  updatedAt: string;
+  downloadUrl: string;
+  contentType: string;
+}
+
+interface LocalReleasesManifestDto {
+  version: string;
+  directory: string;
+  count: number;
+  packages: LocalReleasePackageDto[];
+  featured: {
+    exeInstaller: LocalReleasePackageDto | null;
+    exePortable: LocalReleasePackageDto | null;
+    winZip: LocalReleasePackageDto | null;
+    apk: LocalReleasePackageDto | null;
+    checksums: LocalReleasePackageDto | null;
+  };
+}
+
 const LOCAL_REPO_KEY = 'fmip_github_repo_preview';
 
 export const VersionTimelinePage: React.FC = () => {
@@ -90,6 +124,19 @@ export const VersionTimelinePage: React.FC = () => {
     repo: null,
     releases: [],
     latestRelease: null,
+  });
+  const [localReleases, setLocalReleases] = useState<LocalReleasesManifestDto>({
+    version: '2.6.0',
+    directory: 'releases/',
+    count: 0,
+    packages: [],
+    featured: {
+      exeInstaller: null,
+      exePortable: null,
+      winZip: null,
+      apk: null,
+      checksums: null,
+    },
   });
   const [loadingReleases, setLoadingReleases] = useState<boolean>(false);
   const [repoError, setRepoError] = useState<string>('');
@@ -134,6 +181,16 @@ export const VersionTimelinePage: React.FC = () => {
   useEffect(() => {
     let active = true;
     void (async () => {
+      try {
+        const localRes = await fetch('/api/releases/local');
+        if (localRes.ok && active) {
+          const manifest = (await localRes.json()) as LocalReleasesManifestDto;
+          setLocalReleases(manifest);
+        }
+      } catch {
+        // ignore local manifest fetch errors
+      }
+
       let preferredRepo = '';
       try {
         preferredRepo = localStorage.getItem(LOCAL_REPO_KEY) || '';
@@ -201,9 +258,70 @@ export const VersionTimelinePage: React.FC = () => {
   };
 
   const latest = releaseState.latestRelease;
-  const exeInstaller = latest?.featured.exeInstaller ?? null;
-  const exePortable = latest?.featured.exePortable ?? null;
-  const androidApk = latest?.featured.apk ?? null;
+  const exePortableDownload = latest?.featured.exePortable
+    ? {
+        name: latest.featured.exePortable.name,
+        url: latest.featured.exePortable.downloadUrl,
+        sizeLabel: latest.featured.exePortable.sizeLabel,
+        badge: latest.tagName,
+        external: true,
+      }
+    : localReleases.featured.exePortable
+      ? {
+          name: localReleases.featured.exePortable.fileName,
+          url: localReleases.featured.exePortable.downloadUrl,
+          sizeLabel: localReleases.featured.exePortable.sizeLabel,
+          badge: `v${localReleases.version} READY`,
+          external: false,
+        }
+      : null;
+
+  const exeDesktopBundle = latest?.featured.exeInstaller
+    ? {
+        name: latest.featured.exeInstaller.name,
+        url: latest.featured.exeInstaller.downloadUrl,
+        sizeLabel: latest.featured.exeInstaller.sizeLabel,
+        badge: latest.tagName,
+        external: true,
+        isZipFallback: false,
+      }
+    : localReleases.featured.exeInstaller
+      ? {
+          name: localReleases.featured.exeInstaller.fileName,
+          url: localReleases.featured.exeInstaller.downloadUrl,
+          sizeLabel: localReleases.featured.exeInstaller.sizeLabel,
+          badge: `v${localReleases.version} READY`,
+          external: false,
+          isZipFallback: false,
+        }
+      : localReleases.featured.winZip
+        ? {
+            name: localReleases.featured.winZip.fileName,
+            url: localReleases.featured.winZip.downloadUrl,
+            sizeLabel: localReleases.featured.winZip.sizeLabel,
+            badge: `v${localReleases.version} READY`,
+            external: false,
+            isZipFallback: true,
+          }
+        : null;
+
+  const androidApkDownload = latest?.featured.apk
+    ? {
+        name: latest.featured.apk.name,
+        url: latest.featured.apk.downloadUrl,
+        sizeLabel: latest.featured.apk.sizeLabel,
+        badge: latest.tagName,
+        external: true,
+      }
+    : localReleases.featured.apk
+      ? {
+          name: localReleases.featured.apk.fileName,
+          url: localReleases.featured.apk.downloadUrl,
+          sizeLabel: localReleases.featured.apk.sizeLabel,
+          badge: `v${localReleases.version} READY`,
+          external: false,
+        }
+      : null;
 
   const filteredReleases = VERSION_RELEASES.filter((rel) => {
     if (activeFilter === 'LIVE') return rel.isLatest;
@@ -391,7 +509,7 @@ export const VersionTimelinePage: React.FC = () => {
           </div>
         )}
 
-        {releaseState.statusMessage && (
+        {(releaseState.configured || localReleases.packages.length === 0) && releaseState.statusMessage && (
           <div className="p-3 rounded-lg bg-sky-500/10 border border-sky-500/20 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span>{releaseState.statusMessage}</span>
             {releaseState.actionsUrl && (
@@ -408,9 +526,9 @@ export const VersionTimelinePage: React.FC = () => {
           </div>
         )}
 
-        {/* 3 Target Download Cards: Windows Installer (.exe), Windows Portable (.exe), Android (.apk) */}
+        {/* 3 Target Download Cards: Windows Portable (.exe), Windows Desktop (.exe / .zip), Android (.apk) */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {/* Card 1: Windows Setup Installer .exe */}
+          {/* Card 1: Windows Portable .exe */}
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] flex flex-col justify-between gap-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -420,53 +538,54 @@ export const VersionTimelinePage: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                      {isAr ? 'مثبت ويندوز (.EXE)' : 'Windows Installer (.EXE)'}
+                      {isAr ? 'تطبيق ويندوز المباشر (.EXE)' : 'Windows Portable (.EXE)'}
                     </h3>
-                    <div className="text-[11px] font-mono text-slate-500">Electron NSIS · x64</div>
+                    <div className="text-[11px] font-mono text-slate-500">Electron Standalone · x64</div>
                   </div>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                    exeInstaller
+                    exePortableDownload
                       ? 'bg-emerald-500/15 text-emerald-500'
                       : 'bg-amber-500/15 text-amber-500'
                   }`}
                 >
-                  {exeInstaller ? latest?.tagName : 'CI READY'}
+                  {exePortableDownload ? exePortableDownload.badge : 'CI READY'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                 {isAr
-                  ? 'مثبت سطح المكتب الكامل مع اختصارات قائمة ابدأ وخادم محلي مدمج يعمل مع جميع الشاشات.'
-                  : 'Full Windows desktop installer with Start Menu integration and embedded local server.'}
+                  ? 'ملف تنفيذي مستقل يعمل مباشرة على ويندوز بخادم محلي مدمج بدون تثبيت.'
+                  : 'Standalone single-file Windows Electron executable with embedded local server and zero install.'}
               </p>
             </div>
 
-            {exeInstaller ? (
+            {exePortableDownload ? (
               <a
-                href={exeInstaller.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={exePortableDownload.url}
+                download={!exePortableDownload.external ? exePortableDownload.name : undefined}
+                target={exePortableDownload.external ? '_blank' : undefined}
+                rel={exePortableDownload.external ? 'noopener noreferrer' : undefined}
                 className="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center justify-between shadow-sm"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{exeInstaller.name}</span>
+                  <span className="truncate">{exePortableDownload.name}</span>
                 </span>
                 <span className="font-mono text-[11px] opacity-90 shrink-0 ms-2">
-                  {exeInstaller.sizeLabel}
+                  {exePortableDownload.sizeLabel}
                 </span>
               </a>
             ) : (
               <div className="text-[11px] font-mono text-slate-500 p-2 rounded border border-dashed border-slate-300 dark:border-slate-700">
                 {isAr
-                  ? 'FMIP-Setup-2.6.0.exe — يُنشر بعد ربط GitHub ودفع وسم v2.6.0'
-                  : 'FMIP-Setup-2.6.0.exe — published when tag v2.6.0 runs in GitHub Actions'}
+                  ? 'FMIP-Portable-2.6.0.exe — يُبنى تلقائياً عبر GitHub Actions'
+                  : 'FMIP-Portable-2.6.0.exe — built automatically via GitHub Actions'}
               </div>
             )}
           </div>
 
-          {/* Card 2: Windows Portable .exe */}
+          {/* Card 2: Windows Installer (.exe) or Desktop Bundle (.zip) */}
           <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1120] flex flex-col justify-between gap-4">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -476,48 +595,61 @@ export const VersionTimelinePage: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-xs font-bold text-slate-900 dark:text-white">
-                      {isAr ? 'نسخة ويندوز المحمولة (.EXE)' : 'Windows Portable (.EXE)'}
+                      {exeDesktopBundle?.isZipFallback
+                        ? isAr
+                          ? 'حزمة ويندوز الكاملة (.ZIP)'
+                          : 'Windows Desktop Bundle (.ZIP)'
+                        : isAr
+                          ? 'مثبت ويندوز (.EXE)'
+                          : 'Windows Installer (.EXE)'}
                     </h3>
-                    <div className="text-[11px] font-mono text-slate-500">Zero-Install · x64</div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {exeDesktopBundle?.isZipFallback ? 'Electron x64 Unpacked' : 'Electron NSIS · x64'}
+                    </div>
                   </div>
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                    exePortable
+                    exeDesktopBundle
                       ? 'bg-emerald-500/15 text-emerald-500'
                       : 'bg-amber-500/15 text-amber-500'
                   }`}
                 >
-                  {exePortable ? latest?.tagName : 'CI READY'}
+                  {exeDesktopBundle ? exeDesktopBundle.badge : 'CI READY'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                {isAr
-                  ? 'ملف تنفيذي مستقل يعمل مباشرة من أي مجلد أو ذاكرة USB دون الحاجة لتثبيت مسبق.'
-                  : 'Standalone single-file executable runnable directly from any folder or USB drive.'}
+                {exeDesktopBundle?.isZipFallback
+                  ? isAr
+                    ? 'نسخة ويندوز المضغوطة الجاهزة للتشغيل الفوري بعد فك الضغط (مثبت Setup يُبنى أيضاً على GitHub Actions).'
+                    : 'Ready-to-extract Windows Electron bundle (NSIS Setup .exe also builds via GitHub Actions).'
+                  : isAr
+                    ? 'مثبت سطح المكتب الكامل مع اختصارات قائمة ابدأ وخادم محلي مدمج.'
+                    : 'Full Windows desktop installer with Start Menu integration and embedded local server.'}
               </p>
             </div>
 
-            {exePortable ? (
+            {exeDesktopBundle ? (
               <a
-                href={exePortable.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={exeDesktopBundle.url}
+                download={!exeDesktopBundle.external ? exeDesktopBundle.name : undefined}
+                target={exeDesktopBundle.external ? '_blank' : undefined}
+                rel={exeDesktopBundle.external ? 'noopener noreferrer' : undefined}
                 className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-between shadow-sm"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{exePortable.name}</span>
+                  <span className="truncate">{exeDesktopBundle.name}</span>
                 </span>
                 <span className="font-mono text-[11px] opacity-90 shrink-0 ms-2">
-                  {exePortable.sizeLabel}
+                  {exeDesktopBundle.sizeLabel}
                 </span>
               </a>
             ) : (
               <div className="text-[11px] font-mono text-slate-500 p-2 rounded border border-dashed border-slate-300 dark:border-slate-700">
                 {isAr
-                  ? 'FMIP-Portable-2.6.0.exe — نسخة محمولة تلقائية في GitHub Releases'
-                  : 'FMIP-Portable-2.6.0.exe — built automatically alongside Setup'}
+                  ? 'FMIP-Setup-2.6.0.exe — يُنشر بعد ربط GitHub ودفع وسم v2.6.0'
+                  : 'FMIP-Setup-2.6.0.exe — published when tag v2.6.0 runs in GitHub Actions'}
               </div>
             )}
           </div>
@@ -539,12 +671,12 @@ export const VersionTimelinePage: React.FC = () => {
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                    androidApk
+                    androidApkDownload
                       ? 'bg-emerald-500/15 text-emerald-500'
                       : 'bg-amber-500/15 text-amber-500'
                   }`}
                 >
-                  {androidApk ? latest?.tagName : 'CI READY'}
+                  {androidApkDownload ? androidApkDownload.badge : 'CI READY'}
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -554,19 +686,20 @@ export const VersionTimelinePage: React.FC = () => {
               </p>
             </div>
 
-            {androidApk ? (
+            {androidApkDownload ? (
               <a
-                href={androidApk.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={androidApkDownload.url}
+                download={!androidApkDownload.external ? androidApkDownload.name : undefined}
+                target={androidApkDownload.external ? '_blank' : undefined}
+                rel={androidApkDownload.external ? 'noopener noreferrer' : undefined}
                 className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-between shadow-sm"
               >
                 <span className="inline-flex items-center gap-1.5 truncate">
                   <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{androidApk.name}</span>
+                  <span className="truncate">{androidApkDownload.name}</span>
                 </span>
                 <span className="font-mono text-[11px] opacity-90 shrink-0 ms-2">
-                  {androidApk.sizeLabel}
+                  {androidApkDownload.sizeLabel}
                 </span>
               </a>
             ) : (
@@ -579,14 +712,43 @@ export const VersionTimelinePage: React.FC = () => {
           </div>
         </div>
 
+        {/* Built Release Files & Checksums List */}
+        {localReleases.packages.length > 0 && (
+          <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                {isAr
+                  ? `الحزم المبنية الجاهزة للتنزيل المباشر (${localReleases.count} ملفات في releases/)`
+                  : `Built Release Packages Ready for Direct Download (${localReleases.count} files in releases/)`}
+              </span>
+              <span className="text-[11px] font-mono text-slate-500">v{localReleases.version}</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {localReleases.packages.map((pkg) => (
+                <a
+                  key={pkg.fileName}
+                  href={pkg.downloadUrl}
+                  download={pkg.fileName}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] hover:border-emerald-500/60 text-[11px] font-mono text-slate-700 dark:text-slate-200 shadow-sm"
+                >
+                  <Download className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span>{pkg.fileName}</span>
+                  <span className="text-slate-400">({pkg.sizeLabel})</span>
+                </a>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* GitHub Actions Release Trigger Instructions */}
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
               {isAr
-                ? 'خطوات إصدار ملفات .APK و .EXE على GitHub Releases'
-                : 'Publish Real .EXE & .APK Binaries to GitHub Releases'}
+                ? 'مزامنة إصدارات .APK و .EXE على GitHub Releases'
+                : 'Publish & Mirror Binaries on GitHub Releases'}
             </span>
             <button
               type="button"
