@@ -1131,7 +1131,7 @@ export const MarketsPage: React.FC = () => {
                   <th className="text-start px-3 py-2.5 font-medium">Company</th>
                   <th className="text-start px-3 py-2.5 font-medium">Sector</th>
                   <th className="text-end px-3 py-2.5 font-medium">
-                    Close ({currency === 'USD' ? 'USD' : regionProfile.currencyCode})
+                    Close ({currency})
                   </th>
                   <th className="text-end px-3 py-2.5 font-medium">1D %</th>
                   <th className="text-end px-3 py-2.5 font-medium">5D %</th>

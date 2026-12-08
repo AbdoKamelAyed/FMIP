@@ -137,6 +137,7 @@ export default defineConfig(() => {
                 'calculators',
                 'updates',
                 'settings',
+                'admin',
               ];
               for (const route of staticRoutes) {
                 fs.writeFileSync(path.join(distDir, `${route}.html`), indexHtml);

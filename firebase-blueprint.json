@@ -2,7 +2,7 @@
   "entities": {
     "UserPreference": {
       "title": "UserPreference",
-      "description": "User interface and terminal preferences stored without PII.",
+      "description": "User interface and platform preferences stored without PII.",
       "type": "object",
       "properties": {
         "uid": {
@@ -25,7 +25,7 @@
         },
         "currency": {
           "type": "string",
-          "enum": ["EGP", "USD"]
+          "enum": ["EGP", "USD", "SAR", "AED", "EUR", "GBP", "JPY", "CNY", "INR", "HKD"]
         },
         "defaultSymbol": {
           "type": "string",
@@ -52,6 +52,210 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User account profile details owned strictly by the user and viewable by verified administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "handle": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "roleTitle": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "preferredCurrency": {
+          "type": "string",
+          "enum": ["EGP", "USD", "SAR", "AED", "EUR", "GBP", "JPY", "CNY", "INR", "HKD"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["USER"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "handle",
+        "country",
+        "roleTitle",
+        "bio",
+        "preferredCurrency",
+        "role",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSession": {
+      "title": "UserSession",
+      "description": "Tracked user activity session for analytics and security monitoring.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "marketRegion": {
+          "type": "string",
+          "enum": ["EGX", "US", "SA", "UAE", "CN", "HK", "JP", "IN", "UK"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["EGP", "USD", "SAR", "AED", "EUR", "GBP", "JPY", "CNY", "INR", "HKD"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "ar"]
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["WEB", "ELECTRON", "ANDROID_APK"]
+        },
+        "activeRoute": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actionCount": {
+          "type": "number"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "userId",
+        "userLabel",
+        "marketRegion",
+        "currency",
+        "language",
+        "platform",
+        "activeRoute",
+        "actionCount",
+        "startedAt",
+        "lastSeenAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Global site operational configuration managed strictly by verified admins.",
+      "type": "object",
+      "properties": {
+        "siteMode": {
+          "type": "string",
+          "enum": ["LIVE", "MAINTENANCE"]
+        },
+        "cacheTtlSeconds": {
+          "type": "number"
+        },
+        "guiderEnabled": {
+          "type": "boolean"
+        },
+        "guiderVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "bannerMessageEn": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "bannerMessageAr": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "siteMode",
+        "cacheTtlSeconds",
+        "guiderEnabled",
+        "guiderVersion",
+        "bannerMessageEn",
+        "bannerMessageAr",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership doc (write blocked from client SDK).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "grantedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "note", "grantedAt"]
     },
     "Watchlist": {
       "title": "Watchlist",
@@ -102,7 +306,7 @@
         },
         "baseCurrency": {
           "type": "string",
-          "enum": ["EGP", "USD"]
+          "enum": ["EGP", "USD", "SAR", "AED", "EUR", "GBP", "JPY", "CNY", "INR", "HKD"]
         },
         "cashBalance": {
           "type": "number"
@@ -170,7 +374,7 @@
         },
         "currency": {
           "type": "string",
-          "enum": ["EGP", "USD"]
+          "enum": ["EGP", "USD", "SAR", "AED", "EUR", "GBP", "JPY", "CNY", "INR", "HKD"]
         },
         "executedAt": {
           "type": "string",
@@ -317,6 +521,22 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPreference" },
       "description": "Per-user preferences document, strictly readable and writable only by the owner."
+    },
+    "/userProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user account profile, editable only by the owner (role immutable) and listable by verified admins."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/UserSession" },
+      "description": "Authenticated user session telemetry scoped to owner or verified admins."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Site-wide runtime settings readable by the app and writable exclusively by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin allowlist documents; read restricted to self/admin, write blocked on client SDK."
     },
     "/watchlists/{watchlistId}": {
       "schema": { "$ref": "#/entities/Watchlist" },

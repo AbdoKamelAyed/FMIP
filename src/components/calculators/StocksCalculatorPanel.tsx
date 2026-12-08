@@ -7,6 +7,8 @@ import {
 } from '../../engines/calculatorEngine.ts';
 import { ChartFrame } from '../common/ChartFrame.tsx';
 import { EChartBox } from '../charts/EChartBox.tsx';
+import { useAppStore } from '../../store/useAppStore.ts';
+import { formatRegionalPrice } from '../../utils/formatters.ts';
 import type { LanguageCode, StockSnapshot } from '../../shared/types.ts';
 
 interface StocksCalculatorPanelProps {
@@ -23,6 +25,8 @@ export const StocksCalculatorPanel: React.FC<StocksCalculatorPanelProps> = ({
   selectedSymbol,
 }) => {
   const isAr = language === 'ar';
+  const appCurrency = useAppStore((s) => s.currency);
+  const usdEgp = useAppStore((s) => s.liveTicks?.fx?.usdEgp ?? s.overview?.usdEgpRate ?? 54.07);
   const [subTab, setSubTab] = useState<StockSubTab>('POSITION');
   const [pickedSymbol, setPickedSymbol] = useState<string>(selectedSymbol || stocks[0]?.symbol || 'COMI.EGX');
 
@@ -233,10 +237,15 @@ export const StocksCalculatorPanel: React.FC<StocksCalculatorPanelProps> = ({
           >
             {stocks.slice(0, 120).map((s) => (
               <option key={s.symbol} value={s.symbol}>
-                {s.symbol} · {s.close.toFixed(2)} {s.currency ?? 'EGP'} ({s.name.slice(0, 22)})
+                {s.symbol} · {formatRegionalPrice(s.close, s.currency, appCurrency, usdEgp)} ({s.name.slice(0, 22)})
               </option>
             ))}
           </select>
+          {stockCurrency !== appCurrency && activeStock && (
+            <span className="px-2 py-1 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400 font-mono text-[11px]">
+              {activeStock.close.toFixed(2)} {stockCurrency} ≈ {formatRegionalPrice(activeStock.close, stockCurrency, appCurrency, usdEgp)}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 text-xs">
@@ -688,6 +697,11 @@ export const StocksCalculatorPanel: React.FC<StocksCalculatorPanelProps> = ({
               <div className="text-2xl font-mono font-bold text-sky-600 dark:text-sky-400 tabular-nums">
                 {valuation.grahamNumber !== null ? `${valuation.grahamNumber.toFixed(2)} ${stockCurrency}` : '—'}
               </div>
+              {valuation.grahamNumber !== null && stockCurrency !== appCurrency && (
+                <div className="text-[11px] font-mono text-sky-500">
+                  ≈ {formatRegionalPrice(valuation.grahamNumber, stockCurrency, appCurrency, usdEgp)}
+                </div>
+              )}
               <div className="text-xs font-mono text-slate-400 tabular-nums">
                 {isAr ? 'هامش الأمان:' : 'Margin of Safety:'}{' '}
                 {valuation.grahamMarginOfSafetyPct !== null
@@ -695,7 +709,9 @@ export const StocksCalculatorPanel: React.FC<StocksCalculatorPanelProps> = ({
                   : '—'}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                Formula: √(22.5 × EPS × BVPS) capping P/E at 15x and P/B at 1.5x.
+                {isAr
+                  ? 'المعادلة: √(22.5 × ربحية السهم × القيمة الدفترية) بسقف مكرر ربحية 15x ومكرر دفترية 1.5x.'
+                  : 'Formula: √(22.5 × EPS × BVPS) capping P/E at 15x and P/B at 1.5x.'}
               </p>
             </div>
 
@@ -706,14 +722,23 @@ export const StocksCalculatorPanel: React.FC<StocksCalculatorPanelProps> = ({
               <div className="text-2xl font-mono font-bold text-emerald-500 tabular-nums">
                 {valuation.ddmFairValue !== null ? `${valuation.ddmFairValue.toFixed(2)} ${stockCurrency}` : '—'}
               </div>
+              {valuation.ddmFairValue !== null && stockCurrency !== appCurrency && (
+                <div className="text-[11px] font-mono text-emerald-500">
+                  ≈ {formatRegionalPrice(valuation.ddmFairValue, stockCurrency, appCurrency, usdEgp)}
+                </div>
+              )}
               <div className="text-xs font-mono text-slate-400 tabular-nums">
                 {isAr ? 'هامش الأمان:' : 'Margin of Safety:'}{' '}
                 {valuation.ddmMarginOfSafetyPct !== null
                   ? `${valuation.ddmMarginOfSafetyPct >= 0 ? '+' : ''}${valuation.ddmMarginOfSafetyPct.toFixed(1)}%`
-                  : 'Ke must exceed growth'}
+                  : isAr
+                    ? 'يجب أن يتجاوز العائد المطلوب معدل النمو'
+                    : 'Ke must exceed growth'}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                Formula: D₁ / (Ke - g) discounting perpetual dividend growth.
+                {isAr
+                  ? 'المعادلة: D₁ / (Ke - g) لخصم النمو الدائم للتوزيعات النقدية.'
+                  : 'Formula: D₁ / (Ke - g) discounting perpetual dividend growth.'}
               </p>
             </div>
 

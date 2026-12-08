@@ -14,6 +14,7 @@ import type {
   VolumeProfileBin,
 } from '../shared/types.ts';
 import { computeLiveSectorsFromStocks } from './sectorAnalytics.ts';
+import { translateSectorAr } from './newsParser.ts';
 import { screenUniverseAaoifi } from './shariahEngine.ts';
 
 function parseCairoMinutes(schedule: EgxSessionSchedule): number {
@@ -172,9 +173,11 @@ export function buildDailyConclusionSummary(params: {
     `Macro & FX Anchor: USD/EGP spot at ${usdEgp.toFixed(2)} EGP${gold21k ? `, Gold 21K at ${gold21k.toLocaleString('en-US')} EGP/g` : ''}.`,
   ];
 
+  const topSectorAr = translateSectorAr(topSector?.sector ?? '—');
+  const laggingSectorAr = translateSectorAr(laggingSector?.sector ?? '—');
   const conclusionPointsAr = [
     `اتساع السوق والمشاركة: ${advancers} سهماً صاعداً مقابل ${decliners} سهماً هابطاً (نسبة الصعود ${breadthRatioPct}%)${egx0Feed ? `؛ ${egx0Feed.breadth.pctAbove50d}% فوق متوسط 50 يوماً و${egx0Feed.breadth.pctAbove200d}% فوق متوسط 200 يوم.` : '.'}`,
-    `تدوير القطاعات: تصدر قطاع ${topSector?.sector ?? '—'} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%)، فيما جاء قطاع ${laggingSector?.sector ?? '—'} في المؤخرة (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
+    `تدوير القطاعات: تصدر قطاع ${topSectorAr} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%)، فيما جاء قطاع ${laggingSectorAr} في المؤخرة (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
     `قيادة السيولة: ${topActive ? `تصدر سهم ${topActive.code} قيم التداول بنحو ${(topActive.dollarVolume / 1e6).toFixed(1)} مليون جنيه.` : `بلغت إجمالي التداولات ${turnoverText}.`}`,
     `مؤشرات الاقتصاد والذهب: سعر صرف الدولار ${usdEgp.toFixed(2)} جنيه${gold21k ? `، وعيار 21 عند ${gold21k.toLocaleString('en-US')} ج.م` : ''}.`,
   ];
@@ -251,7 +254,7 @@ export function buildDailySessionReportPayload(params: {
       titleAr: `تقرير منتصف الجلسة وتدوير السيولة بين القطاعات (${conclusion.date})`,
       generatedAtCairo: '12:15 Cairo (EET)',
       summaryEn: `Sector flow favors ${conclusion.topSectorName} (${conclusion.topSectorPct >= 0 ? '+' : ''}${conclusion.topSectorPct}%) while ${conclusion.laggingSectorName} trails (${conclusion.laggingSectorPct}%). Top gainers include ${gainersTop}.`,
-      summaryAr: `تتجه السيولة نحو قطاع ${conclusion.topSectorName} (${conclusion.topSectorPct}%) مقابل ضغوط على قطاع ${conclusion.laggingSectorName} (${conclusion.laggingSectorPct}%). أبرز الصاعدين: ${gainersTop}.`,
+      summaryAr: `تتجه السيولة نحو قطاع ${translateSectorAr(conclusion.topSectorName)} (${conclusion.topSectorPct}%) مقابل ضغوط على قطاع ${translateSectorAr(conclusion.laggingSectorName)} (${conclusion.laggingSectorPct}%). أبرز الصاعدين: ${gainersTop}.`,
       highlights: [
         { label: 'Leading Sector', value: `${conclusion.topSectorName} (${conclusion.topSectorPct}%)` },
         { label: 'Breadth Ratio', value: `${conclusion.breadthRatioPct}% Advancers` },
@@ -465,6 +468,8 @@ export function buildRegionalDailySessionReport(params: {
   sectors: SectorSummary[];
   stocks: StockSnapshot[];
   egx0Feed?: Egx0FeedPayload | null;
+  commodities?: DailySessionReportPayload['commodities'];
+  marketNews?: DailySessionReportPayload['marketNews'];
 }): DailySessionReportPayload {
   const {
     region,
@@ -485,6 +490,8 @@ export function buildRegionalDailySessionReport(params: {
     sectors,
     stocks,
     egx0Feed,
+    commodities,
+    marketNews,
   } = params;
 
   const liveSectors = computeLiveSectorsFromStocks({
@@ -561,6 +568,19 @@ export function buildRegionalDailySessionReport(params: {
     .slice(0, 8)
     .map(toMoverRow);
 
+  const allStocks = [...stocks]
+    .sort((a, b) => b.dollarVolume - a.dollarVolume)
+    .map(toMoverRow);
+
+  const isAfterClose = !marketSchedule.isOpen;
+  const closingStatusLabelEn = isAfterClose
+    ? `Post-Market Closing Verified (${marketSchedule.statusLabelEn})`
+    : `Intraday Snapshot (${marketSchedule.statusLabelEn})`;
+  const closingStatusLabelAr = isAfterClose
+    ? `تقرير ما بعد الإغلاق المعتمد (${marketSchedule.statusLabelAr})`
+    : `لقطة أثناء التداول (${marketSchedule.statusLabelAr})`;
+  const closingVerifiedAt = new Date().toISOString();
+
   if (region === 'EGX' && egxSchedule) {
     const egxPayload = buildDailySessionReportPayload({
       schedule: egxSchedule,
@@ -588,7 +608,14 @@ export function buildRegionalDailySessionReport(params: {
       topGainers,
       topLosers,
       mostActive,
+      allStocks,
       sectors: liveSectors,
+      commodities: commodities ?? [],
+      marketNews: marketNews ?? [],
+      isAfterClose,
+      closingStatusLabelEn,
+      closingStatusLabelAr,
+      closingVerifiedAt,
       shariahCompliantCount,
       totalUniverseCount: stocks.length,
     };
@@ -648,7 +675,7 @@ export function buildRegionalDailySessionReport(params: {
     ],
     conclusionPointsAr: [
       `اتساع السوق: ${advancers} سهماً صاعداً مقابل ${decliners} سهماً هابطاً (نسبة الصعود ${breadthRatioPct}% عبر ${stocks.length} سهماً).`,
-      `تدوير القطاعات: تصدر قطاع ${topSector?.sector ?? '—'} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%) مقابل تراجع ${laggingSector?.sector ?? '—'} (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
+      `تدوير القطاعات: تصدر قطاع ${translateSectorAr(topSector?.sector ?? '—')} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%) مقابل تراجع ${translateSectorAr(laggingSector?.sector ?? '—')} (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
       `قيادة السيولة: ${topActive ? `تصدر سهم ${topActive.code} التداولات بقيمة ${formatRegionalTurnoverShort(topActive.dollarVolume, currencyCode)}.` : `إجمالي السيولة ${turnoverText}.`}`,
       fxNoteAr,
     ],
@@ -691,7 +718,7 @@ export function buildRegionalDailySessionReport(params: {
       titleAr: `تقرير منتصف الجلسة وتوزيع القطاعات (${region})`,
       generatedAtCairo: `${marketSchedule.localTimeStr.slice(0, 5)} ${marketSchedule.timezoneShort}`,
       summaryEn: `${conclusion.topSectorName} leads sector gains (${conclusion.topSectorPct >= 0 ? '+' : ''}${conclusion.topSectorPct}%) while ${conclusion.laggingSectorName} trails (${conclusion.laggingSectorPct}%). Top movers: ${gainersSummary || '—'}.`,
-      summaryAr: `يتصدر قطاع ${conclusion.topSectorName} المكاسب (${conclusion.topSectorPct}%) مقابل ضغوط على ${conclusion.laggingSectorName} (${conclusion.laggingSectorPct}%). أبرز المحركات: ${gainersSummary || '—'}.`,
+      summaryAr: `يتصدر قطاع ${translateSectorAr(conclusion.topSectorName)} المكاسب (${conclusion.topSectorPct}%) مقابل ضغوط على ${translateSectorAr(conclusion.laggingSectorName)} (${conclusion.laggingSectorPct}%). أبرز المحركات: ${gainersSummary || '—'}.`,
       highlights: [
         { label: 'Top Sector', value: `${conclusion.topSectorName} (${conclusion.topSectorPct}%)` },
         { label: 'Breadth', value: `${breadthRatioPct}% Advancers` },
@@ -731,7 +758,14 @@ export function buildRegionalDailySessionReport(params: {
     topGainers,
     topLosers,
     mostActive,
+    allStocks,
     sectors: liveSectors,
+    commodities: commodities ?? [],
+    marketNews: marketNews ?? [],
+    isAfterClose,
+    closingStatusLabelEn,
+    closingStatusLabelAr,
+    closingVerifiedAt,
     shariahCompliantCount,
     totalUniverseCount: stocks.length,
   };

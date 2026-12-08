@@ -394,17 +394,48 @@ export function classifyNewsSentimentAndSector(
 }
 
 export const SECTOR_ARABIC_NAMES: Record<string, string> = {
-  'Banking & Financial Services': 'القطاع المصرفي والخدمات المالية',
-  'Real Estate & Construction': 'العقارات والإنشاءات والتطوير',
+  Banks: 'البنوك والمصارف',
+  'Banking & Financial Services': 'البنوك والخدمات المالية',
+  'Financial Services': 'الخدمات المالية غير المصرفية',
+  'Non-bank Financial Services': 'الخدمات المالية غير المصرفية',
+  'Technology & Semiconductors': 'التكنولوجيا والاتصالات والرقائق',
   'Technology, AI & Media': 'التكنولوجيا والذكاء الاصطناعي والإعلام',
-  'Energy, Oil & Utilities': 'الطاقة والنفط والغاز والمرافق',
+  'Telecom, Media & IT': 'الاتصالات وتقنية المعلومات',
+  'Real Estate': 'التطوير العقاري والإسكان',
+  'Real Estate & Construction': 'العقارات والإنشاءات',
+  'Contracting & Construction Eng': 'المقاولات والإنشاءات الهندسية',
+  'Energy & Support Services': 'الطاقة والنفط والخدمات البترولية',
+  'Energy, Oil & Utilities': 'الطاقة والنفط والمرافق',
+  'Basic Resources & Materials': 'الموارد الأساسية والتعدين والأسمدة',
+  'Basic Materials & Chemicals': 'المواد الأساسية والكيماويات',
+  'Consumer & Healthcare': 'السلع الاستهلاكية والرعاية الصحية',
+  'Consumer, Retail & Food': 'التجزئة والأغذية والمشروبات',
+  'Food, Beverages & Tobacco': 'الأغذية والمشروبات',
   'Healthcare & Pharmaceuticals': 'الرعاية الصحية والأدوية',
-  'Basic Materials & Chemicals': 'المواد الأساسية والكيماويات والتعدين',
-  'Consumer, Retail & Food': 'السلع الاستهلاكية والأغذية والمشروبات',
-  'Telecommunications': 'الاتصالات وتكنولوجيا المعلومات',
+  'Health Care & Pharma': 'الرعاية الصحية والأدوية',
+  'Industrial Goods & Services': 'السلع والخدمات الصناعية',
   'Transportation & Logistics': 'النقل والشحن والخدمات اللوجستية',
-  'Macro & Broad Market': 'الاقتصاد الكلي وحركات السوق العامة',
+  'Shipping & Transportation': 'الشحن والنقل البحري',
+  'Trade & Distributors': 'التجارة والتوزيع',
+  'Textiles & Durables': 'المنسوجات والسلع المعمرة',
+  'Travel & Tourism': 'السياحة والفنادق',
+  Telecommunications: 'الاتصالات',
+  Utilities: 'المرافق العامة',
+  'Macro & Broad Market': 'الاقتصاد الكلي وأخبار السوق العامة',
 };
+
+export function translateSectorAr(sector: string): string {
+  const clean = (sector || '').trim();
+  if (!clean) return 'الاقتصاد الكلي وأخبار السوق العامة';
+  if (SECTOR_ARABIC_NAMES[clean]) return SECTOR_ARABIC_NAMES[clean];
+  const lower = clean.toLowerCase();
+  for (const [k, v] of Object.entries(SECTOR_ARABIC_NAMES)) {
+    if (lower.includes(k.toLowerCase()) || k.toLowerCase().includes(lower)) {
+      return v;
+    }
+  }
+  return clean;
+}
 
 export function categorizeNewsSource(
   domain: string,

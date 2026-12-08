@@ -3,6 +3,8 @@ import { Check, Code2, Copy, KeyRound, Play, RefreshCw, ShieldCheck, Terminal } 
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { apiFetchJson, apiFetchResult } from '../utils/apiClient.ts';
+import { SUPPORTED_CURRENCIES } from '../utils/currencyConverter.ts';
+import type { DisplayCurrency } from '../shared/types.ts';
 
 interface EnvKeyDescriptor {
   envVar: string;
@@ -101,7 +103,7 @@ export const SettingsPage: React.FC = () => {
     theme?: 'dark' | 'light';
     language?: 'en' | 'ar';
     viewMode?: 'executive' | 'research';
-    currency?: 'EGP' | 'USD';
+    currency?: DisplayCurrency;
   }) => {
     if (patch.theme) setTheme(patch.theme);
     if (patch.language) setLanguage(patch.language);
@@ -147,7 +149,9 @@ export const SettingsPage: React.FC = () => {
       {/* Workspace Preferences */}
       <div className="p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold">Terminal Preferences & Account Sync</h2>
+          <h2 className="text-sm font-semibold">
+            {language === 'ar' ? 'تفضيلات الحساب ومزامنة الإعدادات' : 'Workspace Preferences & Cloud Sync'}
+          </h2>
           {user ? (
             <div className="flex items-center gap-3 text-xs">
               <span className="font-mono text-emerald-500">{user.email}</span>
@@ -156,7 +160,7 @@ export const SettingsPage: React.FC = () => {
                 onClick={() => void logout()}
                 className="px-2.5 py-1 border border-slate-200 dark:border-slate-700 rounded"
               >
-                Sign Out
+                {language === 'ar' ? 'تسجيل الخروج' : 'Sign Out'}
               </button>
             </div>
           ) : (
@@ -165,41 +169,41 @@ export const SettingsPage: React.FC = () => {
               onClick={() => void signIn()}
               className="px-3 py-1.5 text-xs font-medium bg-sky-600 text-white rounded"
             >
-              Sign in with Google to Sync Firestore
+              {language === 'ar' ? 'تسجيل الدخول للمزامنة السحابية' : 'Sign in with Google to Sync Cloud'}
             </button>
           )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
           <div className="space-y-1">
-            <div className="text-slate-400">Theme</div>
+            <div className="text-slate-400">{language === 'ar' ? 'المظهر' : 'Theme'}</div>
             <div className="flex gap-2">
               {(['dark', 'light'] as const).map((th) => (
                 <button
                   key={th}
                   type="button"
                   onClick={() => updatePref({ theme: th })}
-                  className={`flex-1 py-1.5 rounded border font-mono ${
+                  className={`flex-1 py-1.5 rounded border font-semibold ${
                     theme === th
                       ? 'bg-sky-600 text-white border-sky-600'
                       : 'border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  {th.toUpperCase()}
+                  {language === 'ar' ? (th === 'dark' ? 'ليلي' : 'نهاري') : th.toUpperCase()}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="text-slate-400">Language (LTR / RTL)</div>
+            <div className="text-slate-400">{language === 'ar' ? 'اللغة' : 'Language'}</div>
             <div className="flex gap-2">
               {(['en', 'ar'] as const).map((lg) => (
                 <button
                   key={lg}
                   type="button"
                   onClick={() => updatePref({ language: lg })}
-                  className={`flex-1 py-1.5 rounded border font-mono ${
+                  className={`flex-1 py-1.5 rounded border font-semibold ${
                     language === lg
                       ? 'bg-sky-600 text-white border-sky-600'
                       : 'border-slate-200 dark:border-slate-700'
@@ -212,43 +216,39 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="space-y-1">
-            <div className="text-slate-400">Interface Mode</div>
+            <div className="text-slate-400">{language === 'ar' ? 'وضع العرض' : 'Interface Mode'}</div>
             <div className="flex gap-2">
               {(['executive', 'research'] as const).map((vm) => (
                 <button
                   key={vm}
                   type="button"
                   onClick={() => updatePref({ viewMode: vm })}
-                  className={`flex-1 py-1.5 rounded border font-mono ${
+                  className={`flex-1 py-1.5 rounded border font-semibold ${
                     viewMode === vm
                       ? 'bg-sky-600 text-white border-sky-600'
                       : 'border-slate-200 dark:border-slate-700'
                   }`}
                 >
-                  {vm.toUpperCase()}
+                  {language === 'ar' ? (vm === 'executive' ? 'مبسّط' : 'متقدّم') : vm.toUpperCase()}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="text-slate-400">Display Currency</div>
-            <div className="flex gap-2">
-              {(['EGP', 'USD'] as const).map((cu) => (
-                <button
-                  key={cu}
-                  type="button"
-                  onClick={() => updatePref({ currency: cu })}
-                  className={`flex-1 py-1.5 rounded border font-mono ${
-                    currency === cu
-                      ? 'bg-sky-600 text-white border-sky-600'
-                      : 'border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  {cu}
-                </button>
+            <div className="text-slate-400">{language === 'ar' ? 'العملة الأساسية للتطبيق' : 'App Display Currency'}</div>
+            <select
+              aria-label={language === 'ar' ? 'عملة العرض' : 'Display Currency'}
+              value={currency}
+              onChange={(e) => updatePref({ currency: e.target.value as DisplayCurrency })}
+              className="w-full px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] font-semibold"
+            >
+              {SUPPORTED_CURRENCIES.map((cu) => (
+                <option key={cu.code} value={cu.code}>
+                  {cu.code} · {language === 'ar' ? cu.nameAr : cu.name}
+                </option>
               ))}
-            </div>
+            </select>
           </div>
         </div>
       </div>

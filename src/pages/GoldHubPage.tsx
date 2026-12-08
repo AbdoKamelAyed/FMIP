@@ -13,8 +13,9 @@ import { useAppStore } from '../store/useAppStore.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { COMMODITIES_DATA } from '../data/commoditiesData.ts';
-import type { CommodityAsset, NormalizedBar } from '../shared/types.ts';
-import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import type { CommodityAsset, DisplayCurrency, NormalizedBar } from '../shared/types.ts';
+import { convertBetweenCurrencies, formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import { SUPPORTED_CURRENCIES } from '../utils/currencyConverter.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
 
 type CommodityCategoryFilter = 'ALL' | 'PRECIOUS_METALS' | 'ENERGY_OILS' | 'LOCAL_BULLION';
@@ -39,13 +40,14 @@ const ASSET_TO_YAHOO: Record<string, { ticker: string; gramMultiplier?: number }
 };
 
 export const GoldHubPage: React.FC = () => {
-  const { overview, liveTicks, language } = useAppStore();
+  const { overview, liveTicks, language, currency, setCurrency } = useAppStore();
   const [fetchedCommodities, setFetchedCommodities] = useState<CommodityAsset[]>(COMMODITIES_DATA);
   const [liveUsdEgp, setLiveUsdEgp] = useState<number>(overview?.usdEgpRate ?? 54.07);
 
   const [activeCategory, setActiveCategory] = useState<CommodityCategoryFilter>('ALL');
   const [selectedAssetId, setSelectedAssetId] = useState<string>('gold-spot');
-  const [hubCurrency, setHubCurrency] = useState<'USD' | 'EGP'>('USD');
+  const hubCurrency: DisplayCurrency = currency;
+  const setHubCurrency = (cur: DisplayCurrency) => setCurrency(cur);
   const [candlestickTf, setCandlestickTf] = useState<CandlestickTimeframe>('1D');
   const [calcBudget, setCalcBudget] = useState<number>(100000);
   const [realBars, setRealBars] = useState<NormalizedBar[] | null>(null);
@@ -126,7 +128,7 @@ export const GoldHubPage: React.FC = () => {
     };
   }, [selectedAssetId]);
 
-  const convertPrice = (usd: number) => (hubCurrency === 'EGP' ? usd * usdEgp : usd);
+  const convertPrice = (usd: number) => convertBetweenCurrencies(usd, 'USD', hubCurrency, usdEgp);
 
   // Build Candlestick Chart + moving averages + live rightmost 1-second candle update
   const candleChartOpt = useMemo(() => {
@@ -154,7 +156,7 @@ export const GoldHubPage: React.FC = () => {
       };
     }
 
-    const factor = hubCurrency === 'EGP' ? usdEgp : 1.0;
+    const factor = convertBetweenCurrencies(1, 'USD', hubCurrency, usdEgp);
 
     let processedCandles = baseCandles;
     if (candlestickTf === '1W' || candlestickTf === '1M') {
@@ -289,17 +291,36 @@ export const GoldHubPage: React.FC = () => {
     };
   }, [realBars, selectedAsset, hubCurrency, candlestickTf, usdEgp]);
 
-  // Live 1-second Egyptian Bullion Calculator
-  const gold21PriceEgp = (liveAssets.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? 76.3) * usdEgp;
-  const gold24PriceEgp = (liveAssets.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? 87.2) * usdEgp;
-  const goldPoundPriceEgp =
-    (liveAssets.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? 615.8) * usdEgp;
-  const silverPriceEgp = (liveAssets.find((a) => a.id === 'silver-spot')?.priceUsd ?? 31.85) * usdEgp;
+  // Live 1-second Multi-Currency Bullion Calculator
+  const gold21PriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? 76.3,
+    'USD',
+    hubCurrency,
+    usdEgp,
+  );
+  const gold24PriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? 87.2,
+    'USD',
+    hubCurrency,
+    usdEgp,
+  );
+  const goldPoundPriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? 615.8,
+    'USD',
+    hubCurrency,
+    usdEgp,
+  );
+  const silverPriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'silver-spot')?.priceUsd ?? 31.85,
+    'USD',
+    hubCurrency,
+    usdEgp,
+  );
 
-  const grams21 = calcBudget / Math.max(1, gold21PriceEgp);
-  const grams24 = calcBudget / Math.max(1, gold24PriceEgp);
-  const poundsCount = calcBudget / Math.max(1, goldPoundPriceEgp);
-  const silverOz = calcBudget / Math.max(1, silverPriceEgp);
+  const grams21 = calcBudget / Math.max(0.01, gold21PriceDisplay);
+  const grams24 = calcBudget / Math.max(0.01, gold24PriceDisplay);
+  const poundsCount = calcBudget / Math.max(0.01, goldPoundPriceDisplay);
+  const silverOz = calcBudget / Math.max(0.01, silverPriceDisplay);
 
   return (
     <div className="space-y-6">
@@ -312,45 +333,37 @@ export const GoldHubPage: React.FC = () => {
           <div>
             <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
               {language === 'ar'
-                ? 'مركز تداول وتحليل المعادن والنفط والسلع'
-                : 'Global Commodities, Metals & Oil Intelligence Hub'}
+                ? 'أسعار الذهب والمعادن والنفط المباشرة'
+                : 'Global Gold, Metals & Oil Hub'}
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-500 font-bold">
-                1s Live Spot &amp; Futures
+                {language === 'ar' ? 'تحديث لحظي' : '1s Live Quotes'}
               </span>
             </h1>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-              Second-by-second live quotes &amp; OHLCV candlesticks for Gold, Silver, Platinum, Palladium, Copper, Brent, WTI, Natural Gas, and Egyptian Karats in USD &amp; EGP
+              {language === 'ar'
+                ? 'أسعار الذهب والفضة والبلاتين والنحاس وخام برنت والغاز الطبيعي وعيارات الذهب محوّلة فوراً إلى أي عملة.'
+                : 'Live spot quotes & candlesticks for Gold, Silver, Platinum, Copper, Brent, WTI, Natural Gas, and local bullion in 10 currencies.'}
             </p>
           </div>
         </div>
 
-        {/* Currency Switcher */}
+        {/* Universal Currency Switcher */}
         <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-500 font-medium">Pricing Currency:</span>
-          <div className="flex border border-amber-500/40 rounded-lg overflow-hidden text-xs font-mono shadow-sm">
-            <button
-              type="button"
-              onClick={() => setHubCurrency('USD')}
-              className={`px-3 py-1.5 font-bold transition-all ${
-                hubCurrency === 'USD'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-              }`}
-            >
-              USD ($)
-            </button>
-            <button
-              type="button"
-              onClick={() => setHubCurrency('EGP')}
-              className={`px-3 py-1.5 font-bold transition-all ${
-                hubCurrency === 'EGP'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
-                  : 'bg-white dark:bg-[#111827] text-slate-600 dark:text-slate-300 hover:bg-slate-100'
-              }`}
-            >
-              EGP (ج.م)
-            </button>
-          </div>
+          <span className="text-xs text-slate-500 font-medium">
+            {language === 'ar' ? 'عملة التسعير:' : 'Display Currency:'}
+          </span>
+          <select
+            aria-label={language === 'ar' ? 'اختر عملة العرض' : 'Select display currency'}
+            value={hubCurrency}
+            onChange={(e) => setHubCurrency(e.target.value as DisplayCurrency)}
+            className="px-3 py-1.5 rounded-lg border border-amber-500/50 bg-white dark:bg-[#111827] text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-amber-500"
+          >
+            {SUPPORTED_CURRENCIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.code} — {language === 'ar' ? c.nameAr : c.name}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -501,22 +514,24 @@ export const GoldHubPage: React.FC = () => {
             <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
               <Calculator className="w-5 h-5 text-amber-500" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Egyptian Bullion &amp; Live Karat Calculator
+                {language === 'ar' ? `حاسبة السبائك وعيارات الذهب (${hubCurrency})` : `Bullion & Karat Purchasing Calculator (${hubCurrency})`}
               </h3>
             </div>
 
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Live 1-second bullion conversion anchored to spot XAU/USD and live USD/EGP FX ({usdEgp.toFixed(2)}).
+              {language === 'ar'
+                ? `حساب فوري لكمية الذهب والفضة بناءً على السعر العالمي وسعر الصرف الحالي لعملة ${hubCurrency}.`
+                : `Live 1-second bullion conversion anchored to spot XAU/USD and live FX for ${hubCurrency}.`}
             </p>
 
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Capital Budget (EGP):
+                {language === 'ar' ? `الميزانية المتاحة (${hubCurrency}):` : `Capital Budget (${hubCurrency}):`}
               </label>
               <input
                 type="number"
                 value={calcBudget}
-                onChange={(e) => setCalcBudget(Math.max(1000, Number(e.target.value)))}
+                onChange={(e) => setCalcBudget(Math.max(100, Number(e.target.value)))}
                 className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
               />
             </div>
@@ -524,7 +539,7 @@ export const GoldHubPage: React.FC = () => {
             <div className="space-y-2 pt-2 text-xs">
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
                 <span className="text-slate-600 dark:text-slate-400">
-                  Gold 21K ({gold21PriceEgp.toFixed(0)} EGP/g):
+                  {language === 'ar' ? 'ذهب عيار 21' : 'Gold 21K'} ({formatPrice(gold21PriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}/g):
                 </span>
                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {grams21.toFixed(2)} g
@@ -532,7 +547,7 @@ export const GoldHubPage: React.FC = () => {
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
                 <span className="text-slate-600 dark:text-slate-400">
-                  Gold 24K ({gold24PriceEgp.toFixed(0)} EGP/g):
+                  {language === 'ar' ? 'ذهب عيار 24' : 'Gold 24K'} ({formatPrice(gold24PriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}/g):
                 </span>
                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {grams24.toFixed(2)} g
@@ -540,14 +555,14 @@ export const GoldHubPage: React.FC = () => {
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
                 <span className="text-slate-600 dark:text-slate-400">
-                  Gold Pounds ({goldPoundPriceEgp.toFixed(0)} EGP):
+                  {language === 'ar' ? 'جنيه ذهب' : 'Gold Pounds'} ({formatPrice(goldPoundPriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}):
                 </span>
                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
-                  {poundsCount.toFixed(2)} Coins
+                  {poundsCount.toFixed(2)} {language === 'ar' ? 'جنيه' : 'Coins'}
                 </span>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">Silver 999 Bullion:</span>
+                <span className="text-slate-600 dark:text-slate-400">{language === 'ar' ? 'أونصة فضة 999:' : 'Silver 999 Bullion:'}</span>
                 <span className="font-mono font-bold text-sky-500 text-sm tabular-nums">
                   {silverOz.toFixed(2)} oz
                 </span>

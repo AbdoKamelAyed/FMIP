@@ -1,19 +1,15 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Bell,
   CheckCircle2,
   Clock,
-  Download,
-  ExternalLink,
-  Flame,
   GitBranch,
-  Layers,
+  Monitor,
+  Smartphone,
   Sparkles,
   Tag,
-  Zap,
 } from 'lucide-react';
-import { VERSION_RELEASES, VersionRelease } from '../data/versionTimelineData.ts';
+import { VERSION_RELEASES } from '../data/versionTimelineData.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import { PWAInstallButton } from '../components/common/PWAInstallButton.tsx';
 
@@ -39,7 +35,7 @@ export const VersionTimelinePage: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-sky-500 text-white flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
-                {isAr ? 'الإصدار النشط v2.5.0' : 'Production Release v2.5.0'}
+                {isAr ? 'الإصدار النشط v2.6.0' : 'Production Release v2.6.0'}
               </span>
               <span className="text-xs font-mono text-emerald-400 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -48,13 +44,13 @@ export const VersionTimelinePage: React.FC = () => {
             </div>
             <h1 className="text-xl md:text-2xl font-black text-white tracking-tight">
               {isAr
-                ? 'سجل التحديثات والخط الزمني للإصدارات'
-                : 'Platform Updates & Version History Timeline'}
+                ? 'سجل التحديثات وإصدارات التطبيق'
+                : 'Platform Updates, Releases & Packaging'}
             </h1>
             <p className="text-xs text-slate-300 leading-relaxed">
               {isAr
-                ? 'تتبع شامل لإصدار v2.5.0: محرك التوافق الشرعي AAOIFI، قوائم المتابعة المدمجة، تقارير الأسواق الـ 9، الفلترة المتقدمة للأخبار والقطاعات الحية.'
-                : 'Full milestone changelog of FMIP v2.5.0: AAOIFI Shariah Engine, 9-market automated daily reports, merged global watchlists, live sectors, and instant news filters.'}
+                ? 'تتبع شامل لإصدار v2.6.0: تحويل العملات العالمي (10 عملات)، تقارير الإغلاق الكاملة، لوحة الإدارة المؤمنة، تطبيق سطح المكتب Electron وحزمة أندرويد APK.'
+                : 'Full milestone changelog of FMIP v2.6.0: 10-currency global conversion, full post-market closing reports, hardened Admin Workspace, and Electron Desktop + Android APK packaging.'}
             </p>
           </div>
 
@@ -68,7 +64,7 @@ export const VersionTimelinePage: React.FC = () => {
               className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-semibold text-xs rounded shadow flex items-center gap-1.5"
             >
               <span>🇺🇸</span>
-              <span>{isAr ? 'بورصة وول ستريت' : 'Wall Street Hub'}</span>
+              <span>{isAr ? 'السوق الأمريكي' : 'US Market Hub'}</span>
             </button>
             <PWAInstallButton />
           </div>
@@ -78,19 +74,82 @@ export const VersionTimelinePage: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80 text-xs font-mono">
           <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/60">
             <span className="text-[10px] text-slate-400 block">{isAr ? 'تغطية الأسواق' : 'Global Markets'}</span>
-            <span className="text-sm font-bold text-sky-400">9 Merged Capitals</span>
+            <span className="text-sm font-bold text-sky-400">9 Exchanges · 10 FX</span>
           </div>
           <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/60">
-            <span className="text-[10px] text-slate-400 block">{isAr ? 'المعيار الشرعي' : 'Shariah Standard'}</span>
-            <span className="text-sm font-bold text-emerald-400">AAOIFI No. 21</span>
+            <span className="text-[10px] text-slate-400 block">{isAr ? 'حزم الإصدار' : 'Release Targets'}</span>
+            <span className="text-sm font-bold text-emerald-400">Web + Electron + APK</span>
           </div>
           <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/60">
             <span className="text-[10px] text-slate-400 block">{isAr ? 'تحديث الأسهم والأخبار' : 'Update Frequency'}</span>
             <span className="text-sm font-bold text-purple-400">1s WS + 3s Ticks</span>
           </div>
           <div className="p-2.5 rounded-lg bg-slate-800/60 border border-slate-700/60">
-            <span className="text-[10px] text-slate-400 block">{isAr ? 'التقارير اليومية' : 'Daily Reports'}</span>
-            <span className="text-sm font-bold text-amber-400">9 Markets + ECharts</span>
+            <span className="text-[10px] text-slate-400 block">{isAr ? 'تقارير الإغلاق' : 'Closing Reports'}</span>
+            <span className="text-sm font-bold text-amber-400">EN (LTR) + AR (RTL)</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop (Electron) & Android APK Release Packaging Center */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="p-2 rounded-lg bg-sky-500/10 text-sky-500">
+                <Monitor className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'إصدار سطح المكتب (Electron Framework)' : 'Desktop Release (Electron Framework)'}
+                </h2>
+                <div className="text-[11px] font-mono text-slate-500">
+                  com.fmip.terminal · Windows / macOS / Linux
+                </div>
+              </div>
+            </div>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/30">
+              v2.6.0 READY
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            {isAr
+              ? 'غلاف سطح مكتب معزول ومؤمن باستخدام Electron مع تعطيل nodeIntegration وتفعيل contextIsolation لتشغيل كافة ميزات المنصة والتنبيهات والأخبار والشارت كبرنامج مستقل.'
+              : 'Hardened Electron desktop runtime with contextIsolation and bundled dist/ fallback, supporting full multi-market charts, calculators, and Firebase sync.'}
+          </p>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+            <div>npm run build &amp;&amp; npm run electron:start</div>
+            <div className="text-slate-400">electron-builder --config electron/electron-builder.json</div>
+          </div>
+        </div>
+
+        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {isAr ? 'إصدار تطبيق أندرويد (APK Release)' : 'Android APK Release Packaging'}
+                </h2>
+                <div className="text-[11px] font-mono text-slate-500">
+                  Capacitor + Bubblewrap TWA · Android 8+
+                </div>
+              </div>
+            </div>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/30">
+              APK CONFIGURED
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            {isAr
+              ? 'إعداد كامل لحزمة أندرويد APK عبر Capacitor أو Trusted Web Activity (Bubblewrap) مع جميع المزايا والعمل في الوضع المستقل وإشعارات النظام واختصارات الشاشة الرئيسية.'
+              : 'Complete Android APK packaging blueprints (capacitor.config.ts, twa-manifest.json, Digital Asset Links, and build script) preserving every platform feature.'}
+          </p>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#0B1120] border border-slate-200 dark:border-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 space-y-1">
+            <div>npm run apk:build</div>
+            <div className="text-slate-400">npx @bubblewrap/cli build --manifest=twa-manifest.json</div>
           </div>
         </div>
       </div>

@@ -4,11 +4,15 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
   FileText,
+  Flame,
   Globe2,
+  Newspaper,
   Printer,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
@@ -17,6 +21,8 @@ import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { analyzePortfolioAndRisk } from '../engines/portfolioRisk.ts';
+import { buildStandaloneClosingReportHtml } from '../engines/closingReportExporter.ts';
+import { translateSectorAr } from '../engines/newsParser.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
@@ -29,7 +35,7 @@ import {
   formatSignedPct,
 } from '../utils/formatters.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
-import type { DailySessionReportPayload, MarketRegion } from '../shared/types.ts';
+import type { DailySessionReportPayload, LanguageCode, MarketRegion } from '../shared/types.ts';
 
 type ReportType =
   | 'DAILY_CONCLUSION'
@@ -66,6 +72,7 @@ export const ReportsPage: React.FC = () => {
   const [reportType, setReportType] = useState<ReportType>('DAILY_CONCLUSION');
   const [sessionReport, setSessionReport] = useState<DailySessionReportPayload | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
+  const [stocksFilter, setStocksFilter] = useState('');
 
   const [globalDigest, setGlobalDigest] = useState<DailySessionReportPayload[]>([]);
   const [loadingDigest, setLoadingDigest] = useState(false);
@@ -122,7 +129,7 @@ export const ReportsPage: React.FC = () => {
   const refreshActiveReport = () => {
     setLoadingReport(true);
     apiFetchJson<DailySessionReportPayload>(
-      `/api/market/session-report?region=${encodeURIComponent(reportRegion)}`,
+      `/api/market/session-report?region=${encodeURIComponent(reportRegion)}&force=1`,
     )
       .then((json) => setSessionReport(json))
       .catch(() => {})
@@ -324,9 +331,24 @@ export const ReportsPage: React.FC = () => {
         rows: summary.holdings as unknown as Record<string, unknown>[],
       };
     }
+    if (reportType === 'DAILY_CONCLUSION' || reportType === 'SESSION_REPORTS') {
+      return {
+        title: isAr
+          ? `جاري إعداد تقرير الإغلاق اليومي — ${regionProfile.countryNameAr || reportRegion}`
+          : `Preparing Post-Market Closing Report — ${regionProfile.countryName}`,
+        summary: isAr
+          ? 'يتم الآن تجميع كافة الأسهم المدرجة وأسعار الذهب والمعادن والنفط والأخبار الحصرية للسوق...'
+          : 'Aggregating all listed stocks, live metals & oils, and market-specific news headlines...',
+        rows: [],
+      };
+    }
     return {
-      title: `Technical Signal & Breakout Report (${date})`,
-      summary: `Detected ${overview?.events.length ?? 0} technical breakouts, volume spikes, and EMA alignments as of ${date}.`,
+      title: isAr
+        ? `تقرير الإشارات والاختراقات الفنية (${date})`
+        : `Technical Signal & Breakout Report (${date})`,
+      summary: isAr
+        ? `تم رصد ${overview?.events.length ?? 0} إشارة اختراق فني وسيولة غير اعتيادية حتى تاريخ ${date}.`
+        : `Detected ${overview?.events.length ?? 0} technical breakouts, volume spikes, and EMA alignments as of ${date}.`,
       rows: (overview?.events.slice(0, 20) ?? []) as unknown as Record<string, unknown>[],
     };
   }, [
@@ -363,26 +385,50 @@ export const ReportsPage: React.FC = () => {
     );
   };
 
+  const handleDownloadStandaloneClosingReport = (targetLang: LanguageCode) => {
+    if (!sessionReport) return;
+    const html = buildStandaloneClosingReportHtml(sessionReport, {
+      lang: targetLang,
+      currency,
+      usdEgp,
+    });
+    const date = sessionReport.conclusion.date || 'latest';
+    downloadTextFile(
+      `${reportRegion.toLowerCase()}_closing_report_${targetLang}_${date}.html`,
+      html,
+      'text/html;charset=utf-8',
+    );
+  };
+
   const handleExportHtml = () => {
+    if (isDailyView && sessionReport) {
+      handleDownloadStandaloneClosingReport(language);
+      return;
+    }
     const rows = exportPayload.rows;
     const keys = rows.length > 0 ? Object.keys(rows[0]) : [];
+    const safeEsc = (v: unknown) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
     const tableHtml =
       keys.length > 0
         ? `<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:16px;">
-            <thead><tr>${keys.map((k) => `<th style="border:1px solid #cbd5e1;padding:6px 8px;background:#0f172a;color:#f8fafc;text-align:left;">${k}</th>`).join('')}</tr></thead>
-            <tbody>${rows.map((r) => `<tr>${keys.map((k) => `<td style="border:1px solid #e2e8f0;padding:6px 8px;">${String(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>
+            <thead><tr>${keys.map((k) => `<th style="border:1px solid #cbd5e1;padding:6px 8px;background:#0f172a;color:#f8fafc;text-align:start;">${safeEsc(k)}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map((r) => `<tr>${keys.map((k) => `<td style="border:1px solid #e2e8f0;padding:6px 8px;">${safeEsc(r[k])}</td>`).join('')}</tr>`).join('')}</tbody>
           </table>`
         : '';
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${exportPayload.title}</title></head><body style="font-family:system-ui,sans-serif;padding:28px;color:#0f172a;max-width:1100px;margin:auto;">
+    const html = `<!doctype html><html lang="${language}" dir="${isAr ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${safeEsc(exportPayload.title)}</title><link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet"></head><body style="font-family:'Tajawal',sans-serif;padding:28px;color:#0f172a;max-width:1100px;margin:auto;">
       <div style="background:#0f172a;color:#fff;padding:18px 22px;border-radius:10px;">
-        <div style="font-size:11px;letter-spacing:1px;color:#38bdf8;">FMIP AUTOMATED DAILY INTELLIGENCE · ${reportRegion}</div>
-        <h1 style="margin:6px 0 4px;font-size:20px;">${exportPayload.title}</h1>
-        <p style="margin:0;color:#cbd5e1;font-size:13px;">${exportPayload.summary}</p>
+        <div style="font-size:11px;color:#38bdf8;">FMIP ANALYTICAL REPORT · ${safeEsc(reportRegion)}</div>
+        <h1 style="margin:6px 0 4px;font-size:20px;">${safeEsc(exportPayload.title)}</h1>
+        <p style="margin:0;color:#cbd5e1;font-size:13px;">${safeEsc(exportPayload.summary)}</p>
       </div>
       ${tableHtml}
-      <p style="color:#64748b;font-size:11px;margin-top:24px;">Generated by FMIP Analytical Engine — Analytical output only, not investment advice.</p>
+      <p style="color:#64748b;font-size:11px;margin-top:24px;">Generated by FMIP Analytical Engine — Informational analysis only.</p>
     </body></html>`;
-    downloadTextFile(`${reportRegion.toLowerCase()}_${reportType.toLowerCase()}_fmip.html`, html, 'text/html');
+    downloadTextFile(`${reportRegion.toLowerCase()}_${reportType.toLowerCase()}_fmip.html`, html, 'text/html;charset=utf-8');
   };
 
   const isDailyView = reportType === 'DAILY_CONCLUSION' || reportType === 'SESSION_REPORTS';
@@ -400,15 +446,33 @@ export const ReportsPage: React.FC = () => {
               aria-label="Report template"
               className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
             >
-              <option value="DAILY_CONCLUSION">0. Automated Daily Market Report (Charts + Summary)</option>
-              <option value="GLOBAL_9_DIGEST">1. All 9 Markets Global Daily Digest</option>
-              <option value="SESSION_REPORTS">2. Session Phase Timeline (Pre / Mid / Close)</option>
-              <option value="COMPANY_RESEARCH">3. Company Research Dossier</option>
-              <option value="SECTOR">4. Sector Dispersion Report</option>
-              <option value="ECONOMIC">5. Macro &amp; FX Brief</option>
-              <option value="TECHNICAL">6. Technical Signal Scan</option>
-              <option value="PORTFOLIO">7. Portfolio Performance</option>
-              <option value="RISK">8. Portfolio Risk &amp; VaR</option>
+              <option value="DAILY_CONCLUSION">
+                {isAr ? '0. تقرير الإغلاق اليومي الشامل (الأسهم والمعادن والأخبار)' : '0. Post-Market Closing Report (Stocks, Metals & News)'}
+              </option>
+              <option value="GLOBAL_9_DIGEST">
+                {isAr ? '1. الملخص اليومي للأسواق العالمية التسع' : '1. All 9 Markets Global Daily Digest'}
+              </option>
+              <option value="SESSION_REPORTS">
+                {isAr ? '2. مراحل الجلسة اليومية (الافتتاح / المنتصف / الإغلاق)' : '2. Session Phase Timeline (Pre / Mid / Close)'}
+              </option>
+              <option value="COMPANY_RESEARCH">
+                {isAr ? '3. ملف أبحاث الشركة المحدد' : '3. Company Research Dossier'}
+              </option>
+              <option value="SECTOR">
+                {isAr ? '4. تقرير أداء القطاعات' : '4. Sector Dispersion Report'}
+              </option>
+              <option value="ECONOMIC">
+                {isAr ? '5. تقرير الاقتصاد الكلي وأسعار الصرف' : '5. Macro & FX Brief'}
+              </option>
+              <option value="TECHNICAL">
+                {isAr ? '6. مسح الإشارات الفنية' : '6. Technical Signal Scan'}
+              </option>
+              <option value="PORTFOLIO">
+                {isAr ? '7. تقرير أداء المحفظة' : '7. Portfolio Performance'}
+              </option>
+              <option value="RISK">
+                {isAr ? '8. تحليل المخاطر والقيمة المعرضة للخطر' : '8. Portfolio Risk & VaR'}
+              </option>
             </select>
 
             <StockSearchBar
@@ -431,6 +495,26 @@ export const ReportsPage: React.FC = () => {
               <RefreshCw className={`w-3.5 h-3.5 ${loadingReport ? 'animate-spin' : ''}`} />
               <span>{isAr ? 'تحديث' : 'Refresh'}</span>
             </button>
+            {sessionReport && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadStandaloneClosingReport('en')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تحميل النسخة الإنجليزية' : 'English Report (HTML/PDF)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadStandaloneClosingReport('ar')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded hover:bg-indigo-700 font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تحميل النسخة العربية' : 'Arabic Report (RTL)'}</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -471,7 +555,7 @@ export const ReportsPage: React.FC = () => {
               onClick={() => window.print()}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              <Printer className="w-3.5 h-3.5" /> Print
+              <Printer className="w-3.5 h-3.5" /> {isAr ? 'طباعة' : 'Print'}
             </button>
           </div>
         </div>
@@ -634,8 +718,23 @@ export const ReportsPage: React.FC = () => {
           <div className="p-5 rounded-xl bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950 text-white border border-sky-500/30 shadow-md space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="text-[11px] font-mono uppercase tracking-wider text-sky-400">
-                  {regionProfile.flag} {sessionReport.exchangeName ?? regionProfile.exchangeName} · {sessionReport.conclusion.date}
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-400">
+                  <span>
+                    {regionProfile.flag} {sessionReport.exchangeName ?? regionProfile.exchangeName} · {sessionReport.conclusion.date}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-semibold ${
+                      sessionReport.isAfterClose
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    {isAr
+                      ? sessionReport.closingStatusLabelAr ??
+                        (sessionReport.isAfterClose ? 'تقرير ما بعد الإغلاق المعتمد' : 'تحديث أثناء الجلسة')
+                      : sessionReport.closingStatusLabelEn ??
+                        (sessionReport.isAfterClose ? 'Post-Market Closing Verified' : 'Intraday Snapshot')}
+                  </span>
                 </div>
                 <h2 className="text-lg font-bold mt-1">
                   {isAr ? sessionReport.conclusion.regimeLabelAr : sessionReport.conclusion.regimeLabelEn}
@@ -677,16 +776,26 @@ export const ReportsPage: React.FC = () => {
                 {sessionReport.conclusion.breadthRatioPct}%
               </div>
               <div className="text-[11px] font-mono text-slate-400">
-                {sessionReport.conclusion.breadthAdvancers} ↑ / {sessionReport.conclusion.breadthDecliners} ↓
+                {sessionReport.conclusion.breadthAdvancers} {isAr ? 'صاعد' : '↑'} / {sessionReport.conclusion.breadthDecliners} {isAr ? 'هابط' : '↓'}
               </div>
             </div>
             <div className="p-3.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg">
-              <div className="text-[11px] uppercase text-slate-500">{isAr ? 'قيمة التداول' : 'Session Turnover'}</div>
+              <div className="text-[11px] uppercase text-slate-500">
+                {isAr ? `قيمة التداول (${currency})` : `Session Turnover (${currency})`}
+              </div>
               <div className="text-lg font-bold font-mono tabular-nums mt-0.5">
-                {sessionReport.conclusion.turnoverText}
+                {(() => {
+                  const list = sessionReport.allStocks?.length ? sessionReport.allStocks : sessionReport.mostActive ?? [];
+                  const rawTurnover = list.reduce((acc, s) => acc + (s.dollarVolume ?? 0), 0);
+                  return rawTurnover > 0
+                    ? formatRegionalCompact(rawTurnover, curCode, currency, usdEgp)
+                    : sessionReport.conclusion.turnoverText;
+                })()}
               </div>
               <div className="text-[11px] text-slate-400">
-                {isAr ? `القطاع القائد: ${sessionReport.conclusion.topSectorName}` : `Leader: ${sessionReport.conclusion.topSectorName}`}
+                {isAr
+                  ? `القطاع القائد: ${translateSectorAr(sessionReport.conclusion.topSectorName)}`
+                  : `Leader: ${sessionReport.conclusion.topSectorName}`}
               </div>
             </div>
             <div className="p-3.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg">
@@ -809,10 +918,10 @@ export const ReportsPage: React.FC = () => {
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500">
                   <tr>
-                    <th className="text-start px-3 py-2">Symbol</th>
-                    <th className="text-start px-3 py-2">Sector</th>
-                    <th className="text-end px-3 py-2">Close</th>
-                    <th className="text-end px-3 py-2">1D %</th>
+                    <th className="text-start px-3 py-2">{isAr ? 'الرمز' : 'Symbol'}</th>
+                    <th className="text-start px-3 py-2">{isAr ? 'القطاع' : 'Sector'}</th>
+                    <th className="text-end px-3 py-2">{isAr ? `الإغلاق (${currency})` : `Close (${currency})`}</th>
+                    <th className="text-end px-3 py-2">{isAr ? 'التغير اليومي' : '1D %'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -832,7 +941,9 @@ export const ReportsPage: React.FC = () => {
                           <span>{r.symbol}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-2 text-slate-500 truncate max-w-[140px]">{r.sector}</td>
+                      <td className="px-3 py-2 text-slate-500 truncate max-w-[140px]">
+                        {isAr ? translateSectorAr(r.sector) : r.sector}
+                      </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
                         {formatRegionalPrice(r.close, r.currency, currency, usdEgp)}
                       </td>
@@ -848,15 +959,15 @@ export const ReportsPage: React.FC = () => {
             <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
                 <TrendingDown className="w-4 h-4 text-rose-500" />
-                <h3 className="text-sm font-semibold">{isAr ? 'أكبر المتراجعين اليوم' : `${reportRegion} Top Daily Decliners`}</h3>
+                <h3 className="text-sm font-semibold">{isAr ? 'أكثر الأسهم تراجعاً عند الإغلاق' : `${reportRegion} Top Daily Decliners`}</h3>
               </div>
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500">
                   <tr>
-                    <th className="text-start px-3 py-2">Symbol</th>
-                    <th className="text-start px-3 py-2">Sector</th>
-                    <th className="text-end px-3 py-2">Close</th>
-                    <th className="text-end px-3 py-2">1D %</th>
+                    <th className="text-start px-3 py-2">{isAr ? 'الرمز' : 'Symbol'}</th>
+                    <th className="text-start px-3 py-2">{isAr ? 'القطاع' : 'Sector'}</th>
+                    <th className="text-end px-3 py-2">{isAr ? `الإغلاق (${currency})` : `Close (${currency})`}</th>
+                    <th className="text-end px-3 py-2">{isAr ? 'التغير اليومي' : '1D %'}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -876,7 +987,9 @@ export const ReportsPage: React.FC = () => {
                           <span>{r.symbol}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-2 text-slate-500 truncate max-w-[140px]">{r.sector}</td>
+                      <td className="px-3 py-2 text-slate-500 truncate max-w-[140px]">
+                        {isAr ? translateSectorAr(r.sector) : r.sector}
+                      </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
                         {formatRegionalPrice(r.close, r.currency, currency, usdEgp)}
                       </td>
@@ -890,64 +1003,213 @@ export const ReportsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Most Active Liquidity Table */}
-          {(sessionReport.mostActive?.length ?? 0) > 0 && (
+          {/* Live Precious Metals & Energy Oils Snapshot */}
+          {(sessionReport.commodities?.length ?? 0) > 0 && (
             <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-semibold">
-                  {isAr ? 'الأسهم الأكثر تداولاً حسب السيولة' : `${reportRegion} Most Active Equities by Turnover`}
-                </h3>
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-amber-500" />
+                  <h3 className="text-sm font-semibold">
+                    {isAr ? `أسعار المعادن الثمينة والطاقة والنفط (${currency})` : `Precious Metals & Energy Oils (${currency})`}
+                  </h3>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  {sessionReport.commodities!.length} {isAr ? 'سلعة' : 'commodities'}
+                </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500">
-                    <tr>
-                      <th className="text-start px-3 py-2">Symbol</th>
-                      <th className="text-start px-3 py-2">Company</th>
-                      <th className="text-start px-3 py-2">Sector</th>
-                      <th className="text-end px-3 py-2">Close</th>
-                      <th className="text-end px-3 py-2">1D %</th>
-                      <th className="text-end px-3 py-2">5D %</th>
-                      <th className="text-end px-3 py-2">Turnover</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                    {sessionReport.mostActive!.map((r) => (
-                      <tr
-                        key={r.symbol}
-                        onClick={() => {
-                          setMarketRegion(reportRegion);
-                          setSelectedSymbol(r.symbol);
-                          navigate('/stocks');
-                        }}
-                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4">
+                {sessionReport.commodities!.map((c) => (
+                  <div
+                    key={c.id}
+                    className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F172A] space-y-1"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span className="font-mono font-semibold">{c.symbol}</span>
+                      <span>{c.unit}</span>
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {isAr ? c.nameAr : c.name}
+                    </div>
+                    <div className="flex items-baseline justify-between pt-1">
+                      <span className="font-mono font-bold text-sm tabular-nums text-sky-600 dark:text-sky-400">
+                        {formatRegionalPrice(c.priceUsd, 'USD', currency, usdEgp)}
+                      </span>
+                      <span
+                        className={`font-mono text-xs font-semibold ${
+                          c.change24hPct >= 0 ? 'text-emerald-500' : 'text-rose-500'
+                        }`}
                       >
-                        <td className="px-3 py-2 font-mono font-semibold text-sky-600 dark:text-sky-400">
-                          <div className="flex items-center gap-2">
-                            <CompanyLogo code={r.code} symbol={r.symbol} name={r.name} size="xs" />
-                            <span>{r.symbol}</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2 truncate max-w-[190px]">{r.name}</td>
-                        <td className="px-3 py-2 text-slate-500">{r.sector}</td>
-                        <td className="px-3 py-2 text-end font-mono tabular-nums">
-                          {formatRegionalPrice(r.close, r.currency, currency, usdEgp)}
-                        </td>
-                        <td className={`px-3 py-2 text-end font-mono tabular-nums ${r.changePercent >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                          {formatSignedPct(r.changePercent)}
-                        </td>
-                        <td className={`px-3 py-2 text-end font-mono tabular-nums ${r.change5dPercent >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                          {formatSignedPct(r.change5dPercent)}
-                        </td>
-                        <td className="px-3 py-2 text-end font-mono tabular-nums">
-                          {formatRegionalCompact(r.dollarVolume, r.currency, currency, usdEgp)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        {formatSignedPct(c.change24hPct)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
+          )}
+
+          {/* Region-Pure Market News Digest */}
+          {(sessionReport.marketNews?.length ?? 0) > 0 && (
+            <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Newspaper className="w-4 h-4 text-sky-500" />
+                  <h3 className="text-sm font-semibold">
+                    {isAr
+                      ? `أخبار السوق الحصرية — ${regionProfile.countryNameAr || regionProfile.countryName}`
+                      : `${reportRegion} Market-Specific Closing News`}
+                  </h3>
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  {sessionReport.marketNews!.length} {isAr ? 'خبراً' : 'articles'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 max-h-[380px] overflow-y-auto">
+                {sessionReport.marketNews!.map((n) => (
+                  <a
+                    key={n.id}
+                    href={/^https?:\/\//i.test(n.url) ? n.url : '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] hover:border-sky-500/50 transition space-y-1.5 block"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                      <span className="font-medium truncate">{n.source}</span>
+                      <span className="flex items-center gap-1 shrink-0">
+                        <span>{isAr ? n.sectorAr ?? translateSectorAr(n.sector) : n.sector}</span>
+                        <ExternalLink className="w-3 h-3 text-sky-500" />
+                      </span>
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-relaxed line-clamp-2">
+                      {isAr && n.titleAr ? n.titleAr : n.title}
+                    </div>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Complete All-Stocks Market Table (Searchable & Converted to Display Currency) */}
+          {(() => {
+            const fullList =
+              sessionReport.allStocks && sessionReport.allStocks.length > 0
+                ? sessionReport.allStocks
+                : sessionReport.mostActive ?? [];
+            if (fullList.length === 0) return null;
+            const q = stocksFilter.trim().toLowerCase();
+            const filtered = q
+              ? fullList.filter(
+                  (r) =>
+                    r.symbol.toLowerCase().includes(q) ||
+                    r.code.toLowerCase().includes(q) ||
+                    r.name.toLowerCase().includes(q) ||
+                    r.sector.toLowerCase().includes(q),
+                )
+              : fullList;
+            return (
+              <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold">
+                    {isAr
+                      ? `جميع أسهم ${regionProfile.countryNameAr || reportRegion} عند الإغلاق (${filtered.length} من ${fullList.length})`
+                      : `Complete ${reportRegion} Equities Table (${filtered.length} of ${fullList.length} Stocks)`}
+                  </h3>
+                  <div className="relative w-64 no-print">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-2.5" />
+                    <input
+                      type="text"
+                      value={stocksFilter}
+                      onChange={(e) => setStocksFilter(e.target.value)}
+                      placeholder={isAr ? 'ابحث في أسهم التقرير...' : 'Filter equities in report...'}
+                      className="w-full ps-8 pe-3 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+                    />
+                  </div>
+                </div>
+                <div className="overflow-x-auto max-h-[460px]">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 sticky top-0">
+                      <tr>
+                        <th className="text-start px-3 py-2">{isAr ? 'الرمز' : 'Symbol'}</th>
+                        <th className="text-start px-3 py-2">{isAr ? 'الشركة' : 'Company'}</th>
+                        <th className="text-start px-3 py-2">{isAr ? 'القطاع' : 'Sector'}</th>
+                        <th className="text-end px-3 py-2">{isAr ? `الإغلاق (${currency})` : `Close (${currency})`}</th>
+                        <th className="text-end px-3 py-2">{isAr ? 'تغير اليوم' : '1D %'}</th>
+                        <th className="text-end px-3 py-2">{isAr ? 'تغير 5 أيام' : '5D %'}</th>
+                        <th className="text-end px-3 py-2">{isAr ? `السيولة (${currency})` : `Turnover (${currency})`}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                      {filtered.map((r) => (
+                        <tr
+                          key={r.symbol}
+                          onClick={() => {
+                            setMarketRegion(reportRegion);
+                            setSelectedSymbol(r.symbol);
+                            navigate('/stocks');
+                          }}
+                          className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer"
+                        >
+                          <td className="px-3 py-2 font-mono font-semibold text-sky-600 dark:text-sky-400">
+                            <div className="flex items-center gap-2">
+                              <CompanyLogo code={r.code} symbol={r.symbol} name={r.name} size="xs" />
+                              <span>{r.symbol}</span>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 truncate max-w-[200px]">{r.name}</td>
+                          <td className="px-3 py-2 text-slate-500">
+                            {isAr ? translateSectorAr(r.sector) : r.sector}
+                          </td>
+                          <td className="px-3 py-2 text-end font-mono tabular-nums">
+                            {formatRegionalPrice(r.close, r.currency, currency, usdEgp)}
+                          </td>
+                          <td className={`px-3 py-2 text-end font-mono tabular-nums ${r.changePercent >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                            {formatSignedPct(r.changePercent)}
+                          </td>
+                          <td className={`px-3 py-2 text-end font-mono tabular-nums ${r.change5dPercent >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                            {formatSignedPct(r.change5dPercent)}
+                          </td>
+                          <td className="px-3 py-2 text-end font-mono tabular-nums">
+                            {formatRegionalCompact(r.dollarVolume, r.currency, currency, usdEgp)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      ) : isDailyView ? (
+        <div className="p-8 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl text-center space-y-3">
+          {loadingReport ? (
+            <>
+              <RefreshCw className="w-6 h-6 text-sky-500 animate-spin mx-auto" />
+              <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {isAr
+                  ? `جاري تجهيز تقرير الإغلاق الشامل لسوق ${regionProfile.countryNameAr || reportRegion}...`
+                  : `Compiling ${reportRegion} Post-Market Closing Report...`}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isAr
+                  ? 'يتم تحميل جميع الأسهم، المعادن الثمينة، النفط، والأخبار الحصرية للسوق.'
+                  : 'Fetching complete equities list, precious metals, energy oils, and market-specific news.'}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                {isAr ? 'تعذر تحميل تقرير الجلسة حالياً' : 'Closing Report Currently Unavailable'}
+              </div>
+              <button
+                type="button"
+                onClick={refreshActiveReport}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-semibold hover:bg-sky-700"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isAr ? 'إعادة تحميل التقرير' : 'Reload Closing Report'}</span>
+              </button>
+            </>
           )}
         </div>
       ) : (

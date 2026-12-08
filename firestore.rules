@@ -16,6 +16,13 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'abdokamel200514@gmail.com' && request.auth.token.email_verified == true)
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -32,6 +39,10 @@ service cloud.firestore {
       return sym is string && sym.size() >= 1 && sym.size() <= 24 && sym.matches('^[A-Za-z0-9._\\-]+$');
     }
 
+    function isValidDisplayCurrency(cur) {
+      return cur in ['EGP', 'USD', 'SAR', 'AED', 'EUR', 'GBP', 'JPY', 'CNY', 'INR', 'HKD'];
+    }
+
     // Entity Validators (Validation Blueprints)
     function isValidUserPreference(data) {
       return data.keys().hasAll(['uid', 'language', 'theme', 'viewMode', 'currency', 'defaultSymbol', 'createdAt', 'updatedAt'])
@@ -41,9 +52,57 @@ service cloud.firestore {
         && data.language in ['en', 'ar']
         && data.theme in ['dark', 'light']
         && data.viewMode in ['executive', 'research']
-        && data.currency in ['EGP', 'USD']
+        && isValidDisplayCurrency(data.currency)
         && isValidSymbol(data.defaultSymbol)
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'handle', 'country', 'roleTitle', 'bio', 'preferredCurrency', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'handle', 'country', 'roleTitle', 'bio', 'preferredCurrency', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.handle is string && data.handle.size() <= 40 && data.handle.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.country is string && data.country.size() <= 60
+        && data.roleTitle is string && data.roleTitle.size() <= 80
+        && data.bio is string && data.bio.size() <= 500
+        && isValidDisplayCurrency(data.preferredCurrency)
+        && data.role == 'USER'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSession(data, sessionId) {
+      return data.keys().hasAll(['sessionId', 'userId', 'userLabel', 'marketRegion', 'currency', 'language', 'platform', 'activeRoute', 'actionCount', 'startedAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['sessionId', 'userId', 'userLabel', 'marketRegion', 'currency', 'language', 'platform', 'activeRoute', 'actionCount', 'startedAt', 'lastSeenAt'])
+        && isValidId(data.sessionId)
+        && data.sessionId == sessionId
+        && isValidId(data.userId)
+        && data.userId == request.auth.uid
+        && data.userLabel is string && data.userLabel.size() >= 1 && data.userLabel.size() <= 80
+        && data.marketRegion in ['EGX', 'US', 'SA', 'UAE', 'CN', 'HK', 'JP', 'IN', 'UK']
+        && isValidDisplayCurrency(data.currency)
+        && data.language in ['en', 'ar']
+        && data.platform in ['WEB', 'ELECTRON', 'ANDROID_APK']
+        && data.activeRoute is string && data.activeRoute.size() >= 1 && data.activeRoute.size() <= 120
+        && data.actionCount is number && data.actionCount >= 1 && data.actionCount <= 1000000
+        && data.startedAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['siteMode', 'cacheTtlSeconds', 'guiderEnabled', 'guiderVersion', 'bannerMessageEn', 'bannerMessageAr', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['siteMode', 'cacheTtlSeconds', 'guiderEnabled', 'guiderVersion', 'bannerMessageEn', 'bannerMessageAr', 'updatedBy', 'updatedAt'])
+        && data.siteMode in ['LIVE', 'MAINTENANCE']
+        && data.cacheTtlSeconds is number && data.cacheTtlSeconds >= 10 && data.cacheTtlSeconds <= 3600
+        && data.guiderEnabled is bool
+        && data.guiderVersion is string && data.guiderVersion.size() >= 1 && data.guiderVersion.size() <= 20
+        && data.bannerMessageEn is string && data.bannerMessageEn.size() <= 200
+        && data.bannerMessageAr is string && data.bannerMessageAr.size() <= 200
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
         && data.updatedAt is timestamp;
     }
 
@@ -65,7 +124,7 @@ service cloud.firestore {
         && isValidId(data.userId)
         && data.userId == request.auth.uid
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
-        && data.baseCurrency in ['EGP', 'USD']
+        && isValidDisplayCurrency(data.baseCurrency)
         && data.cashBalance is number && data.cashBalance >= 0 && data.cashBalance <= 1000000000000
         && isValidSymbol(data.benchmarkSymbol)
         && data.createdAt is timestamp
@@ -84,7 +143,7 @@ service cloud.firestore {
         && data.quantity is number && data.quantity > 0 && data.quantity <= 1000000000
         && data.price is number && data.price >= 0 && data.price <= 10000000
         && data.fees is number && data.fees >= 0 && data.fees <= 10000000
-        && data.currency in ['EGP', 'USD']
+        && isValidDisplayCurrency(data.currency)
         && data.executedAt is string && data.executedAt.size() == 10 && data.executedAt.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && data.notes is string && data.notes.size() <= 300
         && data.createdAt is timestamp;
@@ -136,7 +195,60 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
     }
 
-    // 2. Watchlists
+    // 2. User Account Profiles (Owner edit, Admin read)
+    match /userProfiles/{userId} {
+      allow get: if (isSignedIn() && isValidId(userId) && userId == request.auth.uid) || (isValidId(userId) && isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'country', 'roleTitle', 'bio', 'preferredCurrency', 'updatedAt']);
+      allow delete: if (isSignedIn() && isValidId(userId) && userId == request.auth.uid) || (isValidId(userId) && isAdmin());
+    }
+
+    // 3. Usage & Session Tracking
+    match /sessions/{sessionId} {
+      allow get: if isValidId(sessionId) && ((isSignedIn() && existing().userId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().userId == request.auth.uid) || isAdmin();
+      allow create: if isSignedIn() && isValidId(sessionId)
+        && isValidUserSession(incoming(), sessionId)
+        && incoming().startedAt == request.time
+        && incoming().lastSeenAt == request.time;
+      allow update: if isSignedIn() && isValidId(sessionId)
+        && existing().userId == request.auth.uid
+        && isValidUserSession(incoming(), sessionId)
+        && incoming().sessionId == existing().sessionId
+        && incoming().userId == existing().userId
+        && incoming().startedAt == existing().startedAt
+        && incoming().lastSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['userLabel', 'marketRegion', 'currency', 'language', 'platform', 'activeRoute', 'actionCount', 'lastSeenAt']);
+      allow delete: if isAdmin() && isValidId(sessionId);
+    }
+
+    // 4. Global Site Settings (Readable by app, writable strictly by Admin)
+    match /siteSettings/{settingId} {
+      allow get: if settingId == 'global';
+      allow create, update: if settingId == 'global' && isAdmin()
+        && isValidSiteSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 5. Trusted Admins Allowlist (Read self/admin, write disabled on client)
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow write: if false;
+    }
+
+    // 6. Watchlists
     match /watchlists/{watchlistId} {
       allow get: if isSignedIn() && isValidId(watchlistId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -154,7 +266,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(watchlistId) && existing().userId == request.auth.uid;
     }
 
-    // 3. Portfolios & Transactions Subcollection (Master Gate)
+    // 7. Portfolios & Transactions Subcollection (Master Gate)
     match /portfolios/{portfolioId} {
       allow get: if isSignedIn() && isValidId(portfolioId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -195,7 +307,7 @@ service cloud.firestore {
       }
     }
 
-    // 4. Saved Market Scanner Presets
+    // 8. Saved Market Scanner Presets
     match /savedScans/{scanId} {
       allow get: if isSignedIn() && isValidId(scanId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
@@ -213,7 +325,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(scanId) && existing().userId == request.auth.uid;
     }
 
-    // 5. Analytical Reports
+    // 9. Analytical Reports
     match /reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;

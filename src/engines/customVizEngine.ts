@@ -3,6 +3,7 @@ import {
   computeLinearRegression,
   pearsonCorrelation,
 } from './statisticalAnalysis.ts';
+import { convertBetweenCurrencies } from '../utils/formatters.ts';
 import type {
   DisplayCurrency,
   NormalizedBar,
@@ -1441,7 +1442,8 @@ export function buildCustomVizEChartOption(
     const nodes: { name: string }[] = [{ name: rootName }];
     const nodeNames = new Set([rootName]);
     const links: { source: string; target: string; value: number }[] = [];
-    const fxDiv = currency === 'USD' ? usdEgp : 1;
+    const fxScale = convertBetweenCurrencies(1, 'EGP', currency, usdEgp);
+    const fxDiv = fxScale > 0 ? 1 / fxScale : 1;
 
     for (const sec of topSecs) {
       const sLabel = shortenSectorLabel(sec.sector);

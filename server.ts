@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express from 'express';
+import crypto from 'node:crypto';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
@@ -62,6 +63,71 @@ const SAFE_SYMBOL_RE = /^[A-Za-z0-9._\-:\/=]{1,32}$/;
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  const serverTelemetry = {
+    startedAtMs: Date.now(),
+    apiRequestsCount: 0,
+    siteMode: 'LIVE' as 'LIVE' | 'MAINTENANCE',
+    cacheTtlSeconds: 30,
+  };
+  app.use('/api', (_req, _res, next) => {
+    serverTelemetry.apiRequestsCount += 1;
+    next();
+  });
+
+  // Server-side scrypt Admin Auth (never hardcodes passcodes; optional process.env.ADMIN_PASSCODE overrides bootstrap)
+  let bootstrapAdminCred: { salt: Buffer; hash: Buffer } | null = null;
+  const adminTokens = new Map<string, { expiresAt: number }>();
+  const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
+  const ADMIN_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
+
+  const hashPasscodeWithSalt = (passcode: string, salt: Buffer): Buffer =>
+    crypto.scryptSync(passcode, salt, 64);
+
+  const verifyEnvPasscode = (candidate: string, expected: string): boolean => {
+    const salt = crypto.randomBytes(16);
+    const a = crypto.scryptSync(candidate, salt, 64);
+    const b = crypto.scryptSync(expected, salt, 64);
+    return crypto.timingSafeEqual(a, b);
+  };
+
+  const getAdminAuthMode = (): 'env' | 'bootstrap' | 'uninitialized' => {
+    const envPass = (process.env.ADMIN_PASSCODE ?? '').trim();
+    if (envPass.length > 0) return 'env';
+    if (bootstrapAdminCred) return 'bootstrap';
+    return 'uninitialized';
+  };
+
+  const issueAdminBearerToken = (): { token: string; expiresAt: number } => {
+    const now = Date.now();
+    for (const [k, v] of adminTokens.entries()) {
+      if (v.expiresAt <= now) adminTokens.delete(k);
+    }
+    if (adminTokens.size >= 500) {
+      const oldestKey = adminTokens.keys().next().value;
+      if (oldestKey) adminTokens.delete(oldestKey);
+    }
+    const token = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = now + ADMIN_TOKEN_TTL_MS;
+    adminTokens.set(token, { expiresAt });
+    return { token, expiresAt };
+  };
+
+  const requireAdminToken = (req: Request, res: Response, next: NextFunction) => {
+    const authHeader = String(req.headers.authorization ?? '');
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Administrator Bearer token required' });
+      return;
+    }
+    const token = authHeader.slice(7).trim();
+    const record = adminTokens.get(token);
+    if (!record || record.expiresAt <= Date.now()) {
+      if (record) adminTokens.delete(token);
+      res.status(401).json({ error: 'Invalid or expired administrator token' });
+      return;
+    }
+    next();
+  };
 
   const archive = loadLocalArchive();
   const providerManager = new ProviderManager();
@@ -289,6 +355,121 @@ async function startServer() {
 
     return bars && bars.length > 0 ? bars : null;
   };
+
+  // Secure Admin Workspace Routes (Server-side Scrypt Auth + Live Telemetry)
+  app.get('/api/admin/auth/status', (_req, res) => {
+    const mode = getAdminAuthMode();
+    res.json({ configured: mode !== 'uninitialized', mode });
+  });
+
+  app.post('/api/admin/auth/setup', (req, res) => {
+    if (getAdminAuthMode() !== 'uninitialized') {
+      res.status(409).json({ error: 'Administrator passcode is already configured on this server.' });
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    if (passcode.length < 8 || passcode.length > 128) {
+      res.status(400).json({ error: 'Passcode must be between 8 and 128 characters.' });
+      return;
+    }
+    const salt = crypto.randomBytes(16);
+    const hash = hashPasscodeWithSalt(passcode, salt);
+    bootstrapAdminCred = { salt, hash };
+    const session = issueAdminBearerToken();
+    res.json({ ok: true, mode: 'bootstrap', ...session });
+  });
+
+  app.post('/api/admin/auth/login', (req, res) => {
+    const ipKey = req.ip || 'local';
+    const now = Date.now();
+    const attempt = adminLoginAttempts.get(ipKey);
+    if (attempt && attempt.resetAt > now && attempt.count >= 10) {
+      res.status(429).json({ error: 'Too many failed attempts. Please wait 5 minutes.' });
+      return;
+    }
+    const mode = getAdminAuthMode();
+    if (mode === 'uninitialized') {
+      res.status(400).json({ error: 'Admin passcode not yet initialized. Use first-run setup.' });
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.trim() : '';
+    if (!passcode || passcode.length > 128) {
+      res.status(400).json({ error: 'Invalid passcode format.' });
+      return;
+    }
+    let valid = false;
+    const envPass = (process.env.ADMIN_PASSCODE ?? '').trim();
+    if (envPass.length > 0) {
+      valid = verifyEnvPasscode(passcode, envPass);
+    } else if (bootstrapAdminCred) {
+      const candidateHash = hashPasscodeWithSalt(passcode, bootstrapAdminCred.salt);
+      valid = crypto.timingSafeEqual(candidateHash, bootstrapAdminCred.hash);
+    }
+
+    if (!valid) {
+      const nextCount = attempt && attempt.resetAt > now ? attempt.count + 1 : 1;
+      adminLoginAttempts.set(ipKey, { count: nextCount, resetAt: now + 5 * 60 * 1000 });
+      res.status(401).json({ error: 'Invalid administrator passcode.' });
+      return;
+    }
+
+    adminLoginAttempts.delete(ipKey);
+    const session = issueAdminBearerToken();
+    res.json({ ok: true, mode, ...session });
+  });
+
+  app.post('/api/admin/auth/logout', (req, res) => {
+    const authHeader = String(req.headers.authorization ?? '');
+    if (authHeader.startsWith('Bearer ')) {
+      adminTokens.delete(authHeader.slice(7).trim());
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/telemetry', requireAdminToken, (_req, res) => {
+    const statuses = providerManager.getStatuses();
+    const totalRequests = statuses.reduce((acc, p) => acc + p.requestsCount, 0);
+    const cacheHits = statuses.reduce((acc, p) => acc + p.cacheHits, 0);
+    const healthy = statuses.filter((p) => p.healthy).length;
+    const schedules = getAllMarketSchedules(new Date());
+    const marketsOpenCount = Object.values(schedules).filter((s) => s.isOpen).length;
+    res.json({
+      uptimeSeconds: Math.round((Date.now() - serverTelemetry.startedAtMs) / 1000),
+      apiRequestsCount: serverTelemetry.apiRequestsCount,
+      wsClientsActive: wss.clients.size,
+      siteMode: serverTelemetry.siteMode,
+      cacheTtlSeconds: serverTelemetry.cacheTtlSeconds,
+      stocksCount: archive.stocks.length,
+      marketsOpenCount,
+      totalMarketsCount: Object.keys(schedules).length,
+      authMode: getAdminAuthMode(),
+      providersSummary: {
+        healthy,
+        total: statuses.length,
+        totalRequests,
+        cacheHits,
+        cacheHitRatePct:
+          totalRequests + cacheHits > 0
+            ? Number(((cacheHits / (totalRequests + cacheHits)) * 100).toFixed(1))
+            : 100,
+      },
+    });
+  });
+
+  app.post('/api/admin/settings', requireAdminToken, (req, res) => {
+    const siteMode = req.body?.siteMode === 'MAINTENANCE' ? 'MAINTENANCE' : 'LIVE';
+    const rawTtl = Number(req.body?.cacheTtlSeconds ?? serverTelemetry.cacheTtlSeconds);
+    const cacheTtlSeconds = Number.isFinite(rawTtl)
+      ? Math.min(3600, Math.max(10, Math.round(rawTtl)))
+      : 30;
+    serverTelemetry.siteMode = siteMode;
+    serverTelemetry.cacheTtlSeconds = cacheTtlSeconds;
+    res.json({
+      ok: true,
+      siteMode: serverTelemetry.siteMode,
+      cacheTtlSeconds: serverTelemetry.cacheTtlSeconds,
+    });
+  });
 
   // API Health & Provider Registry
   app.get('/api/health', (_req, res) => {
@@ -697,23 +878,84 @@ async function startServer() {
     }
   });
 
-  // Daily Multi-Market Session Schedule, Reports & Conclusion (All 9 Markets)
+  // Daily Multi-Market Session Schedule, Reports & Conclusion (All 9 Markets + Metals/Oils + All Stocks + Pure Market News)
+  const sessionReportCache = new Map<MarketRegion, { payload: unknown; expiresAt: number }>();
+  const withTimeoutFallback = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
+    Promise.race([p, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))]);
+
   app.get('/api/market/session-report', async (req, res) => {
     const rawRegion = String(req.query.region ?? 'EGX').toUpperCase() as MarketRegion;
     const region: MarketRegion = INTERNATIONAL_MARKETS[rawRegion] ? rawRegion : 'EGX';
+    const forceRefresh = req.query.force === '1';
+    const cached = !forceRefresh ? sessionReportCache.get(region) : undefined;
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
     const profile = INTERNATIONAL_MARKETS[region];
     const usdEgpNow = cachedTickBase?.fx?.usdEgp ?? usdEgpMacro;
 
+    const mapCommoditiesList = (
+      commRes: Awaited<ReturnType<ProviderManager['fetchLiveCommoditiesAndFx']>> | null,
+    ) => {
+      const q = commRes?.quotes ?? {};
+      const defs = [
+        { id: 'gold-spot', symbol: 'XAU/USD', name: 'Gold Spot', nameAr: 'الذهب الفوري (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'silver-spot', symbol: 'XAG/USD', name: 'Silver Spot', nameAr: 'الفضة الفورية (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'platinum-spot', symbol: 'XPT/USD', name: 'Platinum', nameAr: 'البلاتين (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'palladium-spot', symbol: 'XPD/USD', name: 'Palladium', nameAr: 'البلاديوم (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'copper-spot', symbol: 'HG/USD', name: 'Copper', nameAr: 'النحاس (رطل)', category: 'PRECIOUS_METALS', unit: 'lb' },
+        { id: 'brent-crude', symbol: 'BZ=F', name: 'Brent Crude Oil', nameAr: 'خام برنت القياسي', category: 'ENERGY_OILS', unit: 'bbl' },
+        { id: 'wti-crude', symbol: 'CL=F', name: 'WTI Crude Oil', nameAr: 'خام غرب تكساس (WTI)', category: 'ENERGY_OILS', unit: 'bbl' },
+        { id: 'nat-gas', symbol: 'NG=F', name: 'Natural Gas', nameAr: 'الغاز الطبيعي', category: 'ENERGY_OILS', unit: 'MMBtu' },
+      ];
+      return defs
+        .filter((d) => q[d.id] && q[d.id].priceUsd > 0)
+        .map((d) => ({
+          ...d,
+          priceUsd: q[d.id].priceUsd,
+          change24hPct: q[d.id].change24hPct,
+        }));
+    };
+
     if (region !== 'EGX') {
-      const snap = await providerManager
-        .fetchRegionalLiveMarketSnapshot(region, 80)
-        .catch(() => null);
+      const [snap, commRes, newsAgg] = await Promise.all([
+        withTimeoutFallback(
+          providerManager.fetchRegionalLiveMarketSnapshot(region, 500).catch(() => null),
+          5500,
+          null,
+        ),
+        withTimeoutFallback(
+          providerManager.fetchLiveCommoditiesAndFx().catch(() => null),
+          3500,
+          null,
+        ),
+        withTimeoutFallback(
+          providerManager
+            .fetchAggregatedRegionNews(region, profile.newsQuery, profile.stocks, egx0Manager)
+            .catch(() => null),
+          4500,
+          null,
+        ),
+      ]);
       const marketSchedule = snap?.schedule ?? computeMarketSchedule(region, new Date());
       const stocks = snap?.stocks?.length ? snap.stocks : profile.stocks;
       const sectors = snap?.sectors?.length ? snap.sectors : profile.sectors;
       const totalTurnoverLocal = stocks.reduce((sum, st) => sum + (st.dollarVolume ?? 0), 0);
       const advancers = snap?.advancers ?? stocks.filter((s) => s.changePercent > 0).length;
       const decliners = snap?.decliners ?? stocks.filter((s) => s.changePercent < 0).length;
+      const marketNews = (newsAgg?.articles ?? []).slice(0, 30).map((a) => ({
+        id: a.id,
+        title: a.title,
+        titleAr: a.titleAr,
+        source: a.sourceDomain,
+        sector: a.relatedSector,
+        sectorAr: a.relatedSectorAr,
+        sentiment: a.sentimentLabel,
+        publishedAt: a.publishedAt,
+        url: a.url,
+      }));
 
       const payload = buildRegionalDailySessionReport({
         region,
@@ -726,23 +968,34 @@ async function startServer() {
         exchangeName: profile.exchangeName,
         currencyCode: snap?.currencyCode ?? profile.currencyCode,
         rateToUsd: snap?.rateToUsd ?? profile.rateToUsd,
-        usdEgp: usdEgpNow,
+        usdEgp: commRes?.usdEgp ?? usdEgpNow,
         advancers,
         decliners,
         totalTurnoverLocal,
         sectors,
         stocks,
+        commodities: mapCommoditiesList(commRes),
+        marketNews,
       });
+      sessionReportCache.set(region, { payload, expiresAt: Date.now() + 90_000 });
       res.json(payload);
       return;
     }
 
     const schedule = providerManager.computeEgxSessionSchedule();
     const marketSchedule = computeMarketSchedule('EGX', new Date());
-    const [egx0Feed, enrichedUniverse, resolvedEgx30] = await Promise.all([
-      egx0Manager.getFeed().catch(() => null),
+    const [egx0Feed, enrichedUniverse, resolvedEgx30, commRes, newsAgg] = await Promise.all([
+      withTimeoutFallback(egx0Manager.getFeed().catch(() => null), 3500, null),
       getEnrichedUniverse(),
-      resolveSymbolBars('EGX30.INDX', '1d').catch(() => null),
+      withTimeoutFallback(resolveSymbolBars('EGX30.INDX', '1d').catch(() => null), 3500, null),
+      withTimeoutFallback(providerManager.fetchLiveCommoditiesAndFx().catch(() => null), 3500, null),
+      withTimeoutFallback(
+        providerManager
+          .fetchAggregatedRegionNews('EGX', profile.newsQuery, archive.stocks, egx0Manager)
+          .catch(() => null),
+        4500,
+        null,
+      ),
     ]);
     const egx30Bars = resolvedEgx30 ?? archive.barsByKey.get('EGX30.INDX:1d') ?? [];
     const lastIdx = egx30Bars[egx30Bars.length - 1];
@@ -760,6 +1013,17 @@ async function startServer() {
     const advancers = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.advancers : active.filter((s) => s.changePercent > 0).length;
     const decliners = egx0IsCurrent && egx0Feed ? egx0Feed.breadth.decliners : active.filter((s) => s.changePercent < 0).length;
     const totalTurnoverEGP = enrichedUniverse.reduce((a, s) => a + s.dollarVolume, 0);
+    const marketNews = (newsAgg?.articles ?? []).slice(0, 30).map((a) => ({
+      id: a.id,
+      title: a.title,
+      titleAr: a.titleAr,
+      source: a.sourceDomain,
+      sector: a.relatedSector,
+      sectorAr: a.relatedSectorAr,
+      sentiment: a.sentimentLabel,
+      publishedAt: a.publishedAt,
+      url: a.url,
+    }));
 
     const payload = buildRegionalDailySessionReport({
       region: 'EGX',
@@ -772,15 +1036,18 @@ async function startServer() {
       benchmarkChangePct: idxPct,
       exchangeName: profile.exchangeName,
       currencyCode: 'EGP',
-      rateToUsd: usdEgpNow,
-      usdEgp: egx0Feed?.fxAndGold.usdEgp ?? usdEgpNow,
+      rateToUsd: commRes?.usdEgp ?? usdEgpNow,
+      usdEgp: commRes?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpNow,
       advancers,
       decliners,
       totalTurnoverLocal: totalTurnoverEGP,
       sectors: archive.sectors,
       stocks: enrichedUniverse,
       egx0Feed,
+      commodities: mapCommoditiesList(commRes),
+      marketNews,
     });
+    sessionReportCache.set('EGX', { payload, expiresAt: Date.now() + 90_000 });
     res.json(payload);
   });
 

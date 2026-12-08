@@ -1,0 +1,27 @@
+{
+  "appId": "com.fmip.terminal",
+  "productName": "FMIP Financial Terminal",
+  "copyright": "Copyright © 2026 FMIP",
+  "directories": {
+    "output": "release-desktop",
+    "buildResources": "public"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "public/pwa-512x512.png",
+    "package.json"
+  ],
+  "win": {
+    "target": ["nsis", "portable"],
+    "icon": "public/pwa-512x512.png"
+  },
+  "mac": {
+    "target": ["dmg", "zip"],
+    "category": "public.app-category.finance"
+  },
+  "linux": {
+    "target": ["AppImage", "deb"],
+    "category": "Office"
+  }
+}

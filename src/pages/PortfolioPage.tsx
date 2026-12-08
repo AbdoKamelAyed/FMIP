@@ -9,6 +9,7 @@ import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
+import { normalizeDisplayCurrency } from '../utils/currencyConverter.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
 import type { NormalizedBar } from '../shared/types.ts';
@@ -128,9 +129,9 @@ export const PortfolioPage: React.FC = () => {
     await savePortfolio({
       id,
       name: newPfName.trim(),
-      baseCurrency: 'EGP',
+      baseCurrency: currency,
       cashBalance: 100000,
-      benchmarkSymbol: 'EGX30.INDX',
+      benchmarkSymbol: regionProfile.mainIndexSymbol,
     });
     setActivePfId(id);
     setNewPfName('');
@@ -149,7 +150,7 @@ export const PortfolioPage: React.FC = () => {
       quantity: q,
       price: p,
       fees: 0,
-      currency: 'EGP',
+      currency: normalizeDisplayCurrency(stockMap.get(txSym)?.currency, currency),
       executedAt: txDate,
       notes: txNotes || `${txSide} ${txSym}`,
     });
@@ -368,7 +369,7 @@ export const PortfolioPage: React.FC = () => {
             step="any"
             value={txPrice}
             onChange={(e) => setTxPrice(e.target.value)}
-            placeholder="Price (EGP)"
+            placeholder={`Price (${stockMap.get(txSym)?.currency ?? currency})`}
             className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A] font-mono"
           />
           <input
@@ -393,7 +394,7 @@ export const PortfolioPage: React.FC = () => {
                 <th className="text-start px-3 py-2">Side</th>
                 <th className="text-start px-3 py-2">Symbol</th>
                 <th className="text-end px-3 py-2">Qty</th>
-                <th className="text-end px-3 py-2">Price (EGP)</th>
+                <th className="text-end px-3 py-2">Price ({currency})</th>
                 <th className="text-end px-3 py-2">Action</th>
               </tr>
             </thead>

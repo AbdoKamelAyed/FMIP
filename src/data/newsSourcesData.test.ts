@@ -38,15 +38,15 @@ test('REGIONAL_VERIFIED_SOURCES defines rich regulatory, local, and global sourc
   assert.ok(egxSources.includes('eg-fra'), 'EGX must include FRA regulatory feed');
 });
 
-test('VERSION_RELEASES defines complete chronological history up to v2.4.0 with bilingual summaries', () => {
-  assert.ok(VERSION_RELEASES.length >= 5, 'Should define at least 5 major version milestones');
+test('VERSION_RELEASES defines complete chronological history up to latest v2.6.0 with bilingual summaries', () => {
+  assert.ok(VERSION_RELEASES.length >= 6, 'Should define at least 6 major version milestones');
   const latest = VERSION_RELEASES[0];
-  assert.equal(latest.version, 'v2.4.0');
+  assert.equal(latest.version, 'v2.6.0');
   assert.equal(latest.isLatest, true);
-  assert.ok(latest.summaryEn.includes('Wall Street'));
-  assert.ok(latest.summaryAr.includes('وول ستريت'));
-  assert.ok(latest.highlightsEn.length >= 4);
-  assert.ok(latest.highlightsAr.length >= 4);
+  assert.ok(latest.summaryEn.includes('10-currency'));
+  assert.ok(latest.summaryAr.includes('10 عملات'));
+  assert.ok(latest.highlightsEn.length >= 5);
+  assert.ok(latest.highlightsAr.length >= 5);
 });
 
 test('categorizeNewsSource accurately categorizes government, global, and local domains', () => {

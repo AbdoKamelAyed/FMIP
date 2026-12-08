@@ -23,6 +23,7 @@ import {
   PieChart,
   Scale,
   Settings,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Sigma,
@@ -31,6 +32,7 @@ import {
   Sun,
   Target,
   TrendingUp,
+  UserCircle2,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore.ts';
@@ -41,6 +43,13 @@ import { computeMarketSchedule } from '../../engines/marketCalendar.ts';
 import { INTERNATIONAL_MARKETS } from '../../data/internationalMarketsData.ts';
 import { PWAInstallButton } from '../common/PWAInstallButton.tsx';
 import { NotificationCenterModal } from '../common/NotificationCenterModal.tsx';
+import {
+  GUIDER_STORAGE_KEY,
+  InteractiveGuiderModal,
+} from '../common/InteractiveGuiderModal.tsx';
+import { AccountProfileModal } from '../common/AccountProfileModal.tsx';
+import { SUPPORTED_CURRENCIES } from '../../utils/currencyConverter.ts';
+import { formatRegionalPrice } from '../../utils/formatters.ts';
 import { detectStaticBackend } from '../../utils/apiClient.ts';
 import {
   getActiveNotificationServiceWorker,
@@ -49,18 +58,18 @@ import {
   NOTIFICATION_CHANGED_EVENT,
   pushAppNotificationAndDispatch,
 } from '../../utils/notificationService.ts';
-import type { DetectedEvent, LiveTickFrame, MarketRegion } from '../../shared/types.ts';
+import type { DetectedEvent, DisplayCurrency, LiveTickFrame, MarketRegion } from '../../shared/types.ts';
 
 const REGIONS: { id: MarketRegion; label: string; flag: string; title: string }[] = [
-  { id: 'US', label: 'Wall St 🇺🇸', flag: '🇺🇸', title: 'Wall Street (NYSE & NASDAQ, Dow Jones, S&P 500)' },
-  { id: 'EGX', label: 'EGX 🇪🇬', flag: '🇪🇬', title: 'Egypt (EGX & NileX)' },
-  { id: 'SA', label: 'SA 🇸🇦', flag: '🇸🇦', title: 'Saudi Arabia (Tadawul & Nomu)' },
-  { id: 'UAE', label: 'UAE 🇦🇪', flag: '🇦🇪', title: 'UAE (DFM, ADX & Nasdaq Dubai)' },
-  { id: 'CN', label: 'CN 🇨🇳', flag: '🇨🇳', title: 'China Mainland (SSE & SZSE)' },
-  { id: 'HK', label: 'HK 🇭🇰', flag: '🇭🇰', title: 'Hong Kong (HKEX & GEM)' },
-  { id: 'JP', label: 'JP 🇯🇵', flag: '🇯🇵', title: 'Japan / Tokyo (TSE)' },
-  { id: 'IN', label: 'IN 🇮🇳', flag: '🇮🇳', title: 'India (NSE & BSE)' },
-  { id: 'UK', label: 'UK 🇬🇧', flag: '🇬🇧', title: 'United Kingdom (London LSE)' },
+  { id: 'US', label: 'Wall St', flag: '🇺🇸', title: 'Wall Street (NYSE & NASDAQ, Dow Jones, S&P 500)' },
+  { id: 'EGX', label: 'EGX', flag: '🇪🇬', title: 'Egypt (EGX & NileX)' },
+  { id: 'SA', label: 'SA', flag: '🇸🇦', title: 'Saudi Arabia (Tadawul & Nomu)' },
+  { id: 'UAE', label: 'UAE', flag: '🇦🇪', title: 'UAE (DFM, ADX & Nasdaq Dubai)' },
+  { id: 'CN', label: 'CN', flag: '🇨🇳', title: 'China Mainland (SSE & SZSE)' },
+  { id: 'HK', label: 'HK', flag: '🇭🇰', title: 'Hong Kong (HKEX & GEM)' },
+  { id: 'JP', label: 'JP', flag: '🇯🇵', title: 'Japan / Tokyo (TSE)' },
+  { id: 'IN', label: 'IN', flag: '🇮🇳', title: 'India (NSE & BSE)' },
+  { id: 'UK', label: 'UK', flag: '🇬🇧', title: 'United Kingdom (London LSE)' },
 ];
 
 interface NavItem {
@@ -116,6 +125,7 @@ const NAV_GROUPS: NavGroup[] = [
       { path: '/reports', key: 'reports', icon: FileSpreadsheet },
       { path: '/disclosures', key: 'disclosures', icon: BookOpen },
       { path: '/updates', key: 'updates', icon: History },
+      { path: '/admin', key: 'admin', icon: Shield },
       { path: '/settings', key: 'settings', icon: Settings },
     ],
   },
@@ -143,13 +153,44 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     pushLiveEvents,
     applyLiveTicks,
   } = useAppStore();
-  const { user, signIn, logout, syncUserPreferences } = useFirebase();
+  const {
+    user,
+    userProfile,
+    siteSettings,
+    syncUserPreferences,
+    trackSessionActivity,
+  } = useFirebase();
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [guiderOpen, setGuiderOpen] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') return false;
+      const versionKey = `${GUIDER_STORAGE_KEY}_${siteSettings.guiderVersion || 'v2.6'}`;
+      return !localStorage.getItem(GUIDER_STORAGE_KEY) && !localStorage.getItem(versionKey);
+    } catch {
+      return false;
+    }
+  });
   const [unreadCount, setUnreadCount] = useState(() =>
     loadStoredNotifications().filter((n) => !n.read).length,
   );
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    if (!siteSettings.guiderEnabled) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('autostart') === '1') return;
+      const versionKey = `${GUIDER_STORAGE_KEY}_${siteSettings.guiderVersion || 'v2.6'}`;
+      if (!localStorage.getItem(versionKey)) {
+        setGuiderOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [siteSettings.guiderEnabled, siteSettings.guiderVersion]);
 
   useEffect(() => {
     void getActiveNotificationServiceWorker();
@@ -286,6 +327,37 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     });
   };
 
+  const handleCurrencyChange = (nextCurrency: DisplayCurrency) => {
+    setCurrency(nextCurrency);
+    void syncUserPreferences({
+      language,
+      theme,
+      viewMode,
+      currency: nextCurrency,
+      defaultSymbol: useAppStore.getState().selectedSymbol,
+    });
+  };
+
+  useEffect(() => {
+    trackSessionActivity({
+      marketRegion,
+      currency,
+      language,
+      activeRoute: normalizedPathname,
+    });
+  }, [marketRegion, currency, language, normalizedPathname, trackSessionActivity]);
+
+  const handleCloseGuider = () => {
+    try {
+      localStorage.setItem(GUIDER_STORAGE_KEY, '1');
+      const versionKey = `${GUIDER_STORAGE_KEY}_${siteSettings.guiderVersion || 'v2.6'}`;
+      localStorage.setItem(versionKey, '1');
+    } catch {
+      // ignore
+    }
+    setGuiderOpen(false);
+  };
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white dark:bg-[#0F172A] border-e border-slate-200 dark:border-slate-800 w-64 select-none">
       <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
@@ -318,7 +390,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         {/* Active Market Region Switcher */}
         <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0c1322] space-y-2">
           <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            <span>Market Mode</span>
+            <span>{t.topBar.marketMode}</span>
             <span className="font-mono text-sky-500 font-bold">{marketRegion}</span>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
@@ -426,7 +498,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             >
               {REGIONS.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.label}
+                  {r.flag} {r.label}
                 </option>
               ))}
             </select>
@@ -482,40 +554,41 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               </button>
             </div>
 
-            {/* Currency Toggle Segmented Control */}
-            <div className="flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden text-xs font-mono">
-              <button
-                type="button"
-                onClick={() => setCurrency('EGP')}
-                className={`px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold transition-colors ${
-                  currency === 'EGP'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                EGP
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrency('USD')}
-                className={`px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold transition-colors ${
-                  currency === 'USD'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                USD
-              </button>
-            </div>
+            {/* Universal 10-Currency Selector */}
+            <select
+              aria-label={t.topBar.currencyLabel}
+              value={currency}
+              onChange={(e) => handleCurrencyChange(e.target.value as DisplayCurrency)}
+              className="px-1.5 sm:px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0c1322] text-[11px] sm:text-xs font-mono font-bold text-sky-700 dark:text-sky-300 focus:outline-none focus:border-sky-500 shrink-0"
+              title={language === 'ar' ? 'تغيير عملة العرض لكل المنصة' : 'Change app display currency'}
+            >
+              {SUPPORTED_CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code}
+                </option>
+              ))}
+            </select>
 
             {/* Language Toggle */}
             <button
               type="button"
               onClick={handleToggleLang}
               className="px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              title="Toggle English / Arabic"
+              title={language === 'ar' ? 'التبديل بين العربية والإنجليزية' : 'Toggle English / Arabic'}
             >
-              {language === 'en' ? 'AR' : 'EN'}
+              {language === 'en' ? 'عربي' : 'EN'}
+            </button>
+
+            {/* Interactive Guider / Updates Tour */}
+            <button
+              type="button"
+              onClick={() => setGuiderOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-sky-600 dark:text-sky-400"
+              aria-label={t.topBar.tour}
+              title={t.topBar.tour}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">{t.topBar.tour}</span>
             </button>
 
             {/* Theme Toggle */}
@@ -542,7 +615,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                 onClick={() => setNotificationCenterOpen(true)}
                 className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 relative transition-all"
                 aria-label="Open Live Notification Center"
-                title="Notifications & Second-by-Second Alerts"
+                title={language === 'ar' ? 'الإشعارات والتنبيهات الفورية' : 'Notifications & Live Alerts'}
               >
                 <Bell className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
                 {(unreadCount > 0 || liveEvents.length > 0) && (
@@ -556,20 +629,24 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
                     <div className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white">System Status &amp; Notifications</span>
+                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                        {language === 'ar' ? 'حالة المنصة والتنبيهات' : 'System Status & Alerts'}
+                      </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setAlertsOpen(false)}
                       className="text-xs text-slate-400 hover:text-slate-200"
                     >
-                      Close
+                      {language === 'ar' ? 'إغلاق' : 'Close'}
                     </button>
                   </div>
 
                   {/* System Services Status */}
                   <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">Active Integrations &amp; Market Feed</div>
+                    <div className="font-semibold text-slate-700 dark:text-slate-300">
+                      {language === 'ar' ? 'حالة الربط وتدفق الأسعار' : 'Active Integrations & Market Feed'}
+                    </div>
                     <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
                       <div className="flex items-center gap-1.5">
                         <span className={`w-1.5 h-1.5 rounded-full ${activeSchedule.isOpen ? 'bg-emerald-500' : 'bg-rose-400'}`} />
@@ -626,27 +703,47 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               )}
             </div>
 
-            {/* Auth Button */}
-            {user ? (
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="px-2.5 py-1 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-              >
-                {user.displayName?.split(' ')[0] ?? t.topBar.signOut}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void signIn()}
-                className="px-2 sm:px-2.5 py-1 text-xs font-medium bg-sky-600 hover:bg-sky-700 text-white rounded whitespace-nowrap shrink-0"
-              >
-                <span className="hidden sm:inline">{t.topBar.signIn}</span>
-                <span className="sm:hidden">{language === 'ar' ? 'دخول' : 'Sign in'}</span>
-              </button>
-            )}
+            {/* Account & Profile Modal Trigger */}
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              className={`px-2 sm:px-2.5 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                user
+                  ? 'border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-sky-600 hover:bg-sky-700 text-white'
+              }`}
+              aria-label={t.topBar.profile}
+            >
+              <UserCircle2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {user
+                  ? userProfile?.displayName?.split(' ')[0] || user.displayName?.split(' ')[0] || t.topBar.profile
+                  : t.topBar.signIn}
+              </span>
+            </button>
           </div>
         </header>
+
+        {/* Maintenance / Admin Announcement Banner */}
+        {(siteSettings.siteMode === 'MAINTENANCE' || siteSettings.bannerMessageEn || siteSettings.bannerMessageAr) && (
+          <div
+            className={`px-4 py-1.5 text-xs font-medium flex items-center justify-center gap-2 border-b ${
+              siteSettings.siteMode === 'MAINTENANCE'
+                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                : 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20'
+            }`}
+          >
+            <span>
+              {siteSettings.siteMode === 'MAINTENANCE'
+                ? language === 'ar'
+                  ? '⚠️ المنصة في وضع الصيانة المجدولة — البيانات للعرض فقط.'
+                  : '⚠️ Scheduled Maintenance Mode active — read-only display.'
+                : language === 'ar'
+                  ? siteSettings.bannerMessageAr || siteSettings.bannerMessageEn
+                  : siteSettings.bannerMessageEn || siteSettings.bannerMessageAr}
+            </span>
+          </div>
+        )}
 
         {/* Mobile Global Search Bar */}
         <div className="md:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] w-full max-w-full">
@@ -709,27 +806,34 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
 
           <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
 
-          {/* Live Spot Gold & Egypt 21K (Frozen on Weekends) */}
+          {/* Live Spot Gold & Egypt 21K Converted to Active App Currency */}
           <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
               <Coins className="w-3 h-3" />
-              XAU/USD:
+              {language === 'ar' ? 'الذهب' : 'XAU'}:
             </span>
             <span className="font-bold text-slate-900 dark:text-white">
-              ${(liveTicks?.commodities['gold-spot']?.priceUsd ?? 2685.4).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatRegionalPrice(
+                liveTicks?.commodities['gold-spot']?.priceUsd ?? 2685.4,
+                'USD',
+                currency,
+                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07,
+              )}
             </span>
             {liveTicks && liveTicks.commoditiesOpen === false && (
               <span className="text-[9px] px-1 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                FROZEN
+                {language === 'ar' ? 'مغلق' : 'FROZEN'}
               </span>
             )}
             <span className="hidden xl:inline text-slate-500 dark:text-slate-400">
-              (21K:{' '}
-              {Math.round(
-                (liveTicks?.commodities['gold-21k-eg']?.priceUsd ?? 76.3) *
-                  (liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07),
-              ).toLocaleString()}{' '}
-              EGP)
+              ({language === 'ar' ? 'عيار 21:' : '21K:'}{' '}
+              {formatRegionalPrice(
+                liveTicks?.commodities['gold-21k-eg']?.priceUsd ?? 76.3,
+                'USD',
+                currency,
+                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07,
+              )}
+              )
             </span>
           </div>
 
@@ -770,7 +874,9 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         {/* Compliance / Research Non-Advisory Footer */}
         <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
           <span>{t.disclaimer}</span>
-          <span className="font-mono">FMIP v2.5 · AAOIFI Shariah, 9-Market Daily Reports &amp; Merged Live Feeds</span>
+          <span className="font-mono">
+            FMIP v2.6 · {language === 'ar' ? '9 أسواق عالمية، معايير أيوفي الشرعية، وحزم سطح المكتب والأندرويد' : '9 Global Markets, AAOIFI Shariah, Electron & Android APK'}
+          </span>
         </footer>
 
         {/* Global Notification Center Modal */}
@@ -778,6 +884,18 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
           isOpen={notificationCenterOpen}
           onClose={() => setNotificationCenterOpen(false)}
           onUnreadCountChange={setUnreadCount}
+        />
+
+        {/* User Account & Profile Modal */}
+        <AccountProfileModal
+          isOpen={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+        />
+
+        {/* Interactive Guider & Updates Tour Modal */}
+        <InteractiveGuiderModal
+          isOpen={guiderOpen}
+          onClose={handleCloseGuider}
         />
       </div>
     </div>

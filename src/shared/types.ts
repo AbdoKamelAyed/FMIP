@@ -680,7 +680,33 @@ export interface DailySessionReportPayload {
   topGainers?: DailyReportMoverRow[];
   topLosers?: DailyReportMoverRow[];
   mostActive?: DailyReportMoverRow[];
+  allStocks?: DailyReportMoverRow[];
   sectors?: SectorSummary[];
+  commodities?: {
+    id: string;
+    symbol: string;
+    name: string;
+    nameAr: string;
+    category: string;
+    priceUsd: number;
+    change24hPct: number;
+    unit: string;
+  }[];
+  marketNews?: {
+    id: string;
+    title: string;
+    titleAr?: string;
+    source: string;
+    sector: string;
+    sectorAr?: string;
+    sentiment: string;
+    publishedAt: string;
+    url: string;
+  }[];
+  isAfterClose?: boolean;
+  closingStatusLabelEn?: string;
+  closingStatusLabelAr?: string;
+  closingVerifiedAt?: string;
   shariahCompliantCount?: number;
   totalUniverseCount?: number;
 }

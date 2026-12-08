@@ -633,8 +633,7 @@ export const StocksPage: React.FC = () => {
                       displayStock.currency,
                       currency,
                       usdEgp,
-                    )}{' '}
-                    {displayStock.currency === 'EGP' ? currency : ''}
+                    )}
                   </span>
                   <span
                     className={`text-sm font-mono font-medium tabular-nums ${

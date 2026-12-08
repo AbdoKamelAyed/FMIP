@@ -11,6 +11,7 @@ import {
   computeLiveSectorsFromStocks,
 } from '../engines/sectorAnalytics.ts';
 import {
+  convertBetweenCurrencies,
   formatCompactNumber,
   formatRegionalCompact,
   formatRegionalPrice,
@@ -147,9 +148,7 @@ export const SectorsPage: React.FC = () => {
         axisLabel: {
           fontSize: 10,
           formatter: (v: number) =>
-            marketRegion === 'EGX'
-              ? formatCompactNumber(v, currency, usdEgp)
-              : formatCompactNumber(v),
+            formatCompactNumber(convertBetweenCurrencies(v, nativeCurrency, currency, usdEgp)),
         },
       },
       yAxis: {
@@ -168,7 +167,7 @@ export const SectorsPage: React.FC = () => {
         },
       ],
     };
-  }, [liveSectors, currency, usdEgp, marketRegion]);
+  }, [liveSectors, currency, usdEgp, nativeCurrency]);
 
   const sectorStocks = useMemo(
     () =>
@@ -178,7 +177,7 @@ export const SectorsPage: React.FC = () => {
     [stocks, selectedSector],
   );
 
-  const displayCurLabel = marketRegion === 'EGX' ? currency : currency === 'USD' ? 'USD' : nativeCurrency;
+  const displayCurLabel = currency;
 
   return (
     <div className="space-y-6">

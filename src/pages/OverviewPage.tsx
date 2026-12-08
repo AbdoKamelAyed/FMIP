@@ -8,6 +8,7 @@ import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { LightweightPriceChart } from '../components/charts/LightweightPriceChart.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import {
+  convertBetweenCurrencies,
   formatCompactNumber,
   formatRegionalCompact,
   formatRegionalPrice,
@@ -23,6 +24,7 @@ import {
   upsertLiveSessionBar,
 } from '../engines/barMerger.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
+import { translateSectorAr } from '../engines/newsParser.ts';
 import type {
   DailySessionReportPayload,
   LiveSessionPayload,
@@ -241,7 +243,11 @@ export const OverviewPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
           <span className="inline-flex items-center gap-1.5 font-semibold text-sky-600 dark:text-sky-400">
             <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{regionProfile.flag} {marketRegion} Session ({activeSched.localDayName} {activeSched.localTimeStr} {activeSched.timezoneShort})</span>
+            <span className="truncate">
+              {language === 'ar'
+                ? `جلسة ${regionProfile.countryNameAr} (${activeSched.localTimeStr} ${activeSched.timezoneShort})`
+                : `${regionProfile.flag} ${marketRegion} Session (${activeSched.localDayName} ${activeSched.localTimeStr} ${activeSched.timezoneShort})`}
+            </span>
           </span>
           <span
             className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded font-mono text-[10px] font-bold shrink-0 ${
@@ -285,7 +291,7 @@ export const OverviewPage: React.FC = () => {
             onClick={() => navigate('/markets')}
             className="text-sky-600 dark:text-sky-400 hover:underline font-sans font-medium"
           >
-            Market Calendar &amp; Watchboard →
+            {language === 'ar' ? 'تقويم الأسواق والمواعيد ←' : 'Market Calendar & Watchboard →'}
           </button>
         </div>
       </div>
@@ -348,7 +354,9 @@ export const OverviewPage: React.FC = () => {
             }`}
           >
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider">EGX 30 Index</span>
+              <span className="font-semibold uppercase tracking-wider">
+                {language === 'ar' ? 'مؤشر EGX 30' : 'EGX 30 Index'}
+              </span>
               <span
                 title={activeSched.isOpen ? 'Live session quotes' : 'Frozen at official close'}
                 className={`w-2 h-2 rounded-full ${
@@ -360,7 +368,7 @@ export const OverviewPage: React.FC = () => {
               {(overview.egx30Latest?.close ?? 31450).toLocaleString('en-US', { maximumFractionDigits: 2 })}
             </div>
             <div className={`text-[11px] font-mono font-semibold mt-0.5 ${egxChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-              {formatSignedPct(egxChangePct)} (1D)
+              {formatSignedPct(egxChangePct)} ({language === 'ar' ? 'يومي' : '1D'})
             </div>
           </div>
 
@@ -374,8 +382,12 @@ export const OverviewPage: React.FC = () => {
             }`}
           >
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider truncate">EGX 70 EWI</span>
-              <span className="text-[10px] font-mono text-slate-400 shrink-0">Small/Mid</span>
+              <span className="font-semibold uppercase tracking-wider truncate">
+                {language === 'ar' ? 'مؤشر EGX 70' : 'EGX 70 EWI'}
+              </span>
+              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                {language === 'ar' ? 'شركات متوسطة' : 'Small/Mid'}
+              </span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
               {(overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.close ?? 8420).toLocaleString('en-US', { maximumFractionDigits: 2 })}
@@ -383,66 +395,79 @@ export const OverviewPage: React.FC = () => {
             <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums ${
               (overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.dayPct ?? 0.85) >= 0 ? 'text-emerald-500' : 'text-rose-500'
             }`}>
-              {formatSignedPct(overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.dayPct ?? 0.85)} (1D)
+              {formatSignedPct(overview.egx0Feed?.indices.find((i) => i.name.includes('70'))?.dayPct ?? 0.85)} ({language === 'ar' ? 'يومي' : '1D'})
             </div>
           </div>
 
           {/* 3. Market Turnover */}
           <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider truncate">Turnover</span>
-              <span className="text-[10px] font-mono text-sky-500 shrink-0">Liquidity</span>
+              <span className="font-semibold uppercase tracking-wider truncate">
+                {language === 'ar' ? 'حجم التداول' : 'Turnover'}
+              </span>
+              <span className="text-[10px] font-mono text-sky-500 shrink-0">
+                {language === 'ar' ? 'السيولة' : 'Liquidity'}
+              </span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-              {(overview.egx0Feed?.breadth.totalTurnoverEGPText ?? '4.82B EGP')
-                .replace(/\s+billion\b/gi, 'B')
-                .replace(/\s+million\b/gi, 'M')
-                .replace(/\s+trillion\b/gi, 'T')}
+              {formatRegionalCompact(overview.totalTurnoverEGP, 'EGP', currency, usdEgp)}
             </div>
             <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5 truncate tabular-nums">
-              {overview.egx0Feed?.breadth.turnoverVsAverageText ?? '+14% vs 20D'}
+              {language === 'ar' ? `بإجمالي ${overview.advancers + overview.decliners} سهماً` : (overview.egx0Feed?.breadth.turnoverVsAverageText ?? '+14% vs 20D')}
             </div>
           </div>
 
           {/* 4. USD / EGP Rate */}
           <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider truncate">USD / EGP</span>
-              <span className="text-[10px] font-mono text-amber-500 shrink-0">CBE Spot</span>
+              <span className="font-semibold uppercase tracking-wider truncate">
+                {language === 'ar' ? 'الدولار / الجنيه' : 'USD / EGP'}
+              </span>
+              <span className="text-[10px] font-mono text-amber-500 shrink-0">
+                {language === 'ar' ? 'سعر الصرف' : 'CBE Spot'}
+              </span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-              {usdEgp.toFixed(2)} <span className="text-xs font-sans text-slate-400">EGP</span>
+              {usdEgp.toFixed(2)} <span className="text-xs font-sans text-slate-400">{language === 'ar' ? 'ج.م' : 'EGP'}</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-              Official FX Corridor
+              {language === 'ar' ? 'السوق المصرفي الرسمي' : 'Official FX Corridor'}
             </div>
           </div>
 
           {/* 5. CBE Policy Rate */}
           <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider truncate">CBE Rate</span>
-              <span className="text-[10px] font-mono text-purple-500 shrink-0">Policy</span>
+              <span className="font-semibold uppercase tracking-wider truncate">
+                {language === 'ar' ? 'فائدة المركزي' : 'CBE Rate'}
+              </span>
+              <span className="text-[10px] font-mono text-purple-500 shrink-0">
+                {language === 'ar' ? 'السياسة' : 'Policy'}
+              </span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-              {cbeDep}% <span className="text-xs font-sans text-slate-400">O/N</span>
+              {cbeDep}% <span className="text-xs font-sans text-slate-400">{language === 'ar' ? 'ليلة' : 'O/N'}</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-              Monetary Stance
+              {language === 'ar' ? 'الموقف النقدي' : 'Monetary Stance'}
             </div>
           </div>
 
           {/* 6. Market Breadth */}
           <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wider truncate">Breadth</span>
-              <span className="text-[10px] font-mono text-emerald-500 shrink-0">Adv / Dec</span>
+              <span className="font-semibold uppercase tracking-wider truncate">
+                {language === 'ar' ? 'اتساع السوق' : 'Breadth'}
+              </span>
+              <span className="text-[10px] font-mono text-emerald-500 shrink-0">
+                {language === 'ar' ? 'صاعد / هابط' : 'Adv / Dec'}
+              </span>
             </div>
             <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 truncate tabular-nums">
               {overview.egx0Feed?.breadth.advancers ?? 68} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{overview.egx0Feed?.breadth.decliners ?? 24}</span>
             </div>
             <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-              Strong Bullish Ratio
+              {language === 'ar' ? 'توازن الصعود والهبوط' : 'Strong Bullish Ratio'}
             </div>
           </div>
         </div>
@@ -487,7 +512,7 @@ export const OverviewPage: React.FC = () => {
                   {activeIndexClose.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
                 <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums truncate ${activeIndexChangePct >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  {formatSignedPct(activeIndexChangePct)} ({activeSched.isOpen ? '1D Live' : 'Close'})
+                  {formatSignedPct(activeIndexChangePct)} ({activeSched.isOpen ? (language === 'ar' ? 'مباشر' : '1D Live') : (language === 'ar' ? 'إغلاق' : 'Close')})
                 </div>
               </div>
 
@@ -497,47 +522,62 @@ export const OverviewPage: React.FC = () => {
                 className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] cursor-pointer hover:border-slate-300 dark:hover:border-slate-700 transition-all min-w-0 overflow-hidden"
               >
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider truncate">Heavyweight</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">
+                    {language === 'ar' ? 'السهم القيادي' : 'Heavyweight'}
+                  </span>
                   <span className="text-[10px] font-mono text-sky-500 shrink-0">{leader?.code}</span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-                  {(leader?.close ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
-                  <span className="text-xs font-sans text-slate-400">{leader?.currency ?? m.currencyCode}</span>
+                  {formatRegionalPrice(
+                    leader?.close ?? 0,
+                    leader?.currency ?? m.currencyCode,
+                    currency,
+                    usdEgp,
+                  )}
                 </div>
                 <div className={`text-[11px] font-mono font-semibold mt-0.5 tabular-nums truncate ${(leader?.changePercent ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  {formatSignedPct(leader?.changePercent ?? 0)} ({activeSched.isOpen ? '1D Live' : 'Frozen'})
+                  {formatSignedPct(leader?.changePercent ?? 0)} ({activeSched.isOpen ? (language === 'ar' ? 'مباشر' : '1D Live') : (language === 'ar' ? 'مغلق' : 'Frozen')})
                 </div>
               </div>
 
               {/* 3. Turnover */}
               <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider truncate">Turnover</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">
+                    {language === 'ar' ? 'حجم التداول' : 'Turnover'}
+                  </span>
                   <span className={`text-[10px] font-mono shrink-0 ${activeSched.isOpen ? 'text-emerald-500' : 'text-rose-400'}`}>
-                    {activeSched.isOpen ? 'Live Feed' : 'Official Close'}
+                    {activeSched.isOpen ? (language === 'ar' ? 'تحديث مباشر' : 'Live Feed') : (language === 'ar' ? 'إغلاق رسمي' : 'Official Close')}
                   </span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
-                  {regionSnapshot?.turnoverLocalFormatted ?? m.turnoverLocalFormatted}
+                  {formatRegionalCompact(
+                    stocks.reduce((sum, st) => sum + (st.dollarVolume ?? 0), 0) || overview.totalTurnoverEGP,
+                    m.currencyCode,
+                    currency,
+                    usdEgp,
+                  )}
                 </div>
                 <div className="text-[11px] font-mono text-emerald-500 font-medium mt-0.5 truncate">
-                  {stocks.length.toLocaleString()} Equities Loaded
+                  {stocks.length.toLocaleString()} {language === 'ar' ? 'شركة محملة' : 'Equities Loaded'}
                 </div>
               </div>
 
-              {/* 4. FX Cross vs EGP & USD */}
+              {/* 4. FX Cross vs Selected Currency */}
               <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider truncate">FX Cross</span>
-                  <span className="text-[10px] font-mono text-amber-500 shrink-0">{m.currencyCode}</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">
+                    {language === 'ar' ? 'سعر الصرف' : 'FX Cross'}
+                  </span>
+                  <span className="text-[10px] font-mono text-amber-500 shrink-0">{m.currencyCode} → {currency}</span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight tabular-nums truncate">
-                  {marketRegion === 'US'
-                    ? `${usdEgp.toFixed(3)} EGP`
-                    : `1$ = ${rateToUsd} ${m.currencyCode}`}
+                  {currency === m.currencyCode
+                    ? `1 USD = ${convertBetweenCurrencies(1, 'USD', currency, usdEgp).toFixed(currency === 'JPY' ? 1 : 3)} ${currency}`
+                    : `1 ${m.currencyCode} = ${convertBetweenCurrencies(1, m.currencyCode, currency, usdEgp).toFixed(currency === 'JPY' || currency === 'EGP' ? 2 : 3)} ${currency}`}
                 </div>
                 <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums truncate">
-                  {marketRegion === 'US' ? 'Live USD/EGP Spot' : `≈ ${(usdEgp / Math.max(rateToUsd, 0.01)).toFixed(2)} EGP/${m.currencyCode}`}
+                  {`USD/EGP: ${usdEgp.toFixed(2)}`}
                 </div>
               </div>
 
@@ -545,27 +585,33 @@ export const OverviewPage: React.FC = () => {
               <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
                   <span className="font-semibold uppercase tracking-wider truncate">{pol.label}</span>
-                  <span className="text-[10px] font-mono text-purple-500 shrink-0">Central Bank</span>
+                  <span className="text-[10px] font-mono text-purple-500 shrink-0">
+                    {language === 'ar' ? 'المركزي' : 'Central Bank'}
+                  </span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight truncate tabular-nums">
                   {pol.rate}
                 </div>
                 <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-                  Monetary Policy
+                  {language === 'ar' ? 'السياسة النقدية' : 'Monetary Policy'}
                 </div>
               </div>
 
               {/* 6. Market Breadth */}
               <div className="p-3 sm:p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] min-w-0 overflow-hidden">
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
-                  <span className="font-semibold uppercase tracking-wider truncate">Breadth</span>
-                  <span className="text-[10px] font-mono text-emerald-500 shrink-0">Adv / Dec</span>
+                  <span className="font-semibold uppercase tracking-wider truncate">
+                    {language === 'ar' ? 'اتساع السوق' : 'Breadth'}
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-500 shrink-0">
+                    {language === 'ar' ? 'صاعد / هابط' : 'Adv / Dec'}
+                  </span>
                 </div>
                 <div className="text-lg font-mono font-bold mt-1 tracking-tight text-emerald-500 tabular-nums truncate">
                   {adv} <span className="text-slate-400 font-sans">/</span> <span className="text-rose-500">{dec}</span>
                 </div>
                 <div className="text-[11px] font-mono text-slate-500 mt-0.5 truncate">
-                  {adv + dec > 0 ? Math.round((adv / (adv + dec)) * 100) : 50}% Positive Ratio
+                  {adv + dec > 0 ? Math.round((adv / (adv + dec)) * 100) : 50}% {language === 'ar' ? 'نسبة الصعود' : 'Positive Ratio'}
                 </div>
               </div>
             </div>
@@ -636,22 +682,29 @@ export const OverviewPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
             <div className="flex items-center gap-2">
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
-                EGX0 EOD Intelligence
+                {language === 'ar' ? 'ملخص إغلاق البورصة المصرية' : 'EGX0 EOD Intelligence'}
               </span>
               <span className="text-slate-400">·</span>
               <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Daily Closing Brief ({overview.egx0Feed.lastUpdated})
+                {language === 'ar'
+                  ? `النشرة اليومية (${overview.egx0Feed.lastUpdated})`
+                  : `Daily Closing Brief (${overview.egx0Feed.lastUpdated})`}
               </span>
             </div>
             <div className="flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              <span>Turnover: <strong>{overview.egx0Feed.breadth.totalTurnoverEGPText}</strong></span>
+              <span>
+                {language === 'ar' ? 'التداول:' : 'Turnover:'}{' '}
+                <strong>{formatRegionalCompact(overview.totalTurnoverEGP, 'EGP', currency, usdEgp)}</strong>
+              </span>
               <span>·</span>
-              <span>{overview.egx0Feed.breadth.turnoverVsAverageText}</span>
+              <span>{language === 'ar' ? `${overview.advancers} صاعد / ${overview.decliners} هابط` : overview.egx0Feed.breadth.turnoverVsAverageText}</span>
             </div>
           </div>
 
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            {overview.egx0Feed.dailySummaryText}
+            {language === 'ar'
+              ? `أنهى المؤشر الرئيسي تعاملاته بمشاركة ${overview.egx0Feed.breadth.tradedStocks} سهماً متداولاً (${overview.egx0Feed.breadth.advancers} سهماً صاعداً مقابل ${overview.egx0Feed.breadth.decliners} سهماً هابطاً)، بقيمة تداول ${formatRegionalCompact(overview.totalTurnoverEGP, 'EGP', currency, usdEgp)}، مع بقاء ${overview.egx0Feed.breadth.pctAbove50d}% من الأسهم فوق متوسط 50 يوماً.`
+              : overview.egx0Feed.dailySummaryText}
           </p>
 
           {/* 4 Index Multi-Horizon Performance Cards */}
@@ -677,8 +730,8 @@ export const OverviewPage: React.FC = () => {
                   {idx.close.toLocaleString('en-US', { maximumFractionDigits: 2 })}
                 </div>
                 <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200/60 dark:border-slate-800">
-                  <span>5D: <strong className={idx.fiveDaysPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>{idx.fiveDaysPct >= 0 ? '+' : ''}{idx.fiveDaysPct}%</strong></span>
-                  <span>YTD: <strong className={idx.ytdPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>{idx.ytdPct >= 0 ? '+' : ''}{idx.ytdPct}%</strong></span>
+                  <span>{language === 'ar' ? '5 أيام:' : '5D:'} <strong className={idx.fiveDaysPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>{idx.fiveDaysPct >= 0 ? '+' : ''}{idx.fiveDaysPct}%</strong></span>
+                  <span>{language === 'ar' ? 'منذ العام:' : 'YTD:'} <strong className={idx.ytdPct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>{idx.ytdPct >= 0 ? '+' : ''}{idx.ytdPct}%</strong></span>
                 </div>
               </div>
             ))}
@@ -686,21 +739,23 @@ export const OverviewPage: React.FC = () => {
 
           {/* Market Breadth & Technical Participation Gauge */}
           <div className="p-3 rounded-md bg-slate-50/70 dark:bg-slate-900/40 border border-slate-200/60 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
-                Market Breadth Distribution ({overview.egx0Feed.breadth.tradedStocks} Traded)
+                {language === 'ar'
+                  ? `توزيع اتساع السوق (${overview.egx0Feed.breadth.tradedStocks} سهماً متداولاً)`
+                  : `Market Breadth Distribution (${overview.egx0Feed.breadth.tradedStocks} Traded)`}
               </span>
-              <div className="flex items-center gap-3 font-mono text-[11px]">
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
                 <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                  {overview.egx0Feed.breadth.advancers} Advancers ({Math.round((overview.egx0Feed.breadth.advancers / overview.egx0Feed.breadth.tradedStocks) * 100)}%)
+                  {overview.egx0Feed.breadth.advancers} {language === 'ar' ? 'صاعد' : 'Advancers'} ({Math.round((overview.egx0Feed.breadth.advancers / overview.egx0Feed.breadth.tradedStocks) * 100)}%)
                 </span>
                 <span className="text-slate-400">·</span>
                 <span className="text-rose-600 dark:text-rose-400 font-bold">
-                  {overview.egx0Feed.breadth.decliners} Decliners ({Math.round((overview.egx0Feed.breadth.decliners / overview.egx0Feed.breadth.tradedStocks) * 100)}%)
+                  {overview.egx0Feed.breadth.decliners} {language === 'ar' ? 'هابط' : 'Decliners'} ({Math.round((overview.egx0Feed.breadth.decliners / overview.egx0Feed.breadth.tradedStocks) * 100)}%)
                 </span>
                 <span className="text-slate-400">·</span>
                 <span className="text-slate-500 font-medium">
-                  {overview.egx0Feed.breadth.unchanged} Unchanged
+                  {overview.egx0Feed.breadth.unchanged} {language === 'ar' ? 'دون تغيير' : 'Unchanged'}
                 </span>
               </div>
             </div>
@@ -726,8 +781,8 @@ export const OverviewPage: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-500 dark:text-slate-400 pt-1">
               <div className="flex items-center gap-4">
-                <span>Above 50-Day SMA: <strong className="text-slate-800 dark:text-slate-200">{overview.egx0Feed.breadth.pctAbove50d}%</strong></span>
-                <span>Above 200-Day SMA: <strong className="text-slate-800 dark:text-slate-200">{overview.egx0Feed.breadth.pctAbove200d}%</strong></span>
+                <span>{language === 'ar' ? 'فوق متوسط 50 يوماً:' : 'Above 50-Day SMA:'} <strong className="text-slate-800 dark:text-slate-200">{overview.egx0Feed.breadth.pctAbove50d}%</strong></span>
+                <span>{language === 'ar' ? 'فوق متوسط 200 يوم:' : 'Above 200-Day SMA:'} <strong className="text-slate-800 dark:text-slate-200">{overview.egx0Feed.breadth.pctAbove200d}%</strong></span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -735,7 +790,7 @@ export const OverviewPage: React.FC = () => {
                   onClick={() => navigate('/recommendations')}
                   className="text-sky-600 dark:text-sky-400 hover:underline font-sans font-medium"
                 >
-                  View Scored Analyst Calls →
+                  {language === 'ar' ? 'عرض تقييمات المحللين والأهداف ←' : 'View Scored Analyst Calls →'}
                 </button>
               </div>
             </div>
@@ -804,13 +859,18 @@ export const OverviewPage: React.FC = () => {
 
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Market Turnover &amp; Breadth
+            {language === 'ar' ? 'حجم التداول واتساع السوق' : 'Market Turnover & Breadth'}
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
               {marketRegion === 'EGX'
                 ? `${formatCompactNumber(overview.totalTurnoverEGP, currency, usdEgp)} ${currency}`
-                : regionSnapshot?.turnoverLocalFormatted ?? regionProfile.turnoverLocalFormatted}
+                : formatRegionalCompact(
+                    stocks.reduce((sum, st) => sum + (st.dollarVolume ?? 0), 0),
+                    regionProfile.currencyCode,
+                    currency,
+                    usdEgp,
+                  )}
             </span>
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
               <span className="text-emerald-500">{overview.advancers}↑</span> /{' '}
@@ -822,16 +882,20 @@ export const OverviewPage: React.FC = () => {
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {marketRegion === 'EGX'
-              ? 'USD / EGP Spot (Live FX)'
-              : `Exchange Status & Hours (${activeSched.tradingDaysLabel})`}
+              ? language === 'ar' ? 'الدولار مقابل الجنيه (فوري)' : 'USD / EGP Spot (Live FX)'
+              : language === 'ar'
+                ? `حالة البورصة (${activeSched.tradingDaysLabel})`
+                : `Exchange Status & Hours (${activeSched.tradingDaysLabel})`}
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
-              {marketRegion === 'EGX' ? `${usdEgp.toFixed(2)} EGP` : activeSched.statusLabelEn}
+              {marketRegion === 'EGX'
+                ? `${usdEgp.toFixed(2)} ${language === 'ar' ? 'ج.م' : 'EGP'}`
+                : language === 'ar' ? activeSched.statusLabelAr : activeSched.statusLabelEn}
             </span>
             <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
               {marketRegion === 'EGX'
-                ? `CBE Deposit ${cbeDep}%`
+                ? language === 'ar' ? `فائدة الإيداع ${cbeDep}%` : `CBE Deposit ${cbeDep}%`
                 : activeSched.tradingHoursLabel}
             </span>
           </div>
@@ -839,15 +903,15 @@ export const OverviewPage: React.FC = () => {
 
         <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
           <div className="text-[11px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Exchanges &amp; Equities ({(COUNTRY_EXCHANGES[marketRegion] ?? []).map((e) => e.id).join(' · ')})
+            {language === 'ar' ? 'الأسهم المدرجة بالبورصة' : 'Exchanges & Equities'} ({(COUNTRY_EXCHANGES[marketRegion] ?? []).map((e) => e.id).join(' · ')})
           </div>
           <div className="mt-1.5 flex items-baseline justify-between">
             <span className="text-2xl font-mono font-semibold tabular-nums">
               {stocks.length.toLocaleString()}{' '}
               <span className="text-xs text-slate-400 font-normal">
                 ({regionSnapshot?.totalListedCount && regionSnapshot.totalListedCount > stocks.length
-                  ? `${regionSnapshot.totalListedCount.toLocaleString()}+ listed`
-                  : `${overview.events.length} signals`})
+                  ? `${regionSnapshot.totalListedCount.toLocaleString()}+ ${language === 'ar' ? 'شركة' : 'listed'}`
+                  : `${overview.events.length} ${language === 'ar' ? 'إشارة' : 'signals'}`})
               </span>
             </span>
             <button
@@ -855,7 +919,7 @@ export const OverviewPage: React.FC = () => {
               onClick={() => navigate('/stocks')}
               className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline"
             >
-              All Stocks →
+              {language === 'ar' ? 'كل الأسهم ←' : 'All Stocks →'}
             </button>
           </div>
         </div>
@@ -938,10 +1002,16 @@ export const OverviewPage: React.FC = () => {
                 logoid={activeHeroStock?.logoid}
                 size="xs"
               />
-              <span>{indexSymbol} Daily Trajectory</span>
+              <span>
+                {language === 'ar' ? `المسار اليومي — ${indexSymbol}` : `${indexSymbol} Daily Trajectory`}
+              </span>
             </span>
           }
-          subtitle={`Verified historical & live OHLCV candlestick series (${regionProfile.exchangeName})`}
+          subtitle={
+            language === 'ar'
+              ? `سلسلة أسعار تاريخية ومباشرة (${regionProfile.exchangeName})`
+              : `Verified historical & live OHLCV candlestick series (${regionProfile.exchangeName})`
+          }
           actions={
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <StockSearchBar
@@ -986,7 +1056,7 @@ export const OverviewPage: React.FC = () => {
                 }}
                 className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 text-sky-600 dark:text-sky-400"
               >
-                Full Indicators
+                {language === 'ar' ? 'المؤشرات الفنية' : 'Full Indicators'}
               </button>
             </div>
           }
@@ -1007,8 +1077,12 @@ export const OverviewPage: React.FC = () => {
         </ChartFrame>
 
         <ChartFrame
-          title="Sector 1D Weighted Performance"
-          subtitle={`Top ${(overview.sectors ?? []).slice(0, 10).length} ${regionProfile.countryName} sectors sorted by turnover`}
+          title={language === 'ar' ? 'أداء القطاعات اليومي' : 'Sector 1D Weighted Performance'}
+          subtitle={
+            language === 'ar'
+              ? `أبرز ${(overview.sectors ?? []).slice(0, 10).length} قطاعات في ${regionProfile.countryNameAr} حسب السيولة`
+              : `Top ${(overview.sectors ?? []).slice(0, 10).length} ${regionProfile.countryName} sectors sorted by turnover`
+          }
           footer={{
             dataSource: `${marketRegion}_Sectors_Live`,
             lastUpdated: overview.asOfDate,
@@ -1026,7 +1100,9 @@ export const OverviewPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h3 className="text-sm font-semibold">Top Daily Movers (Gainers &amp; Losers)</h3>
+            <h3 className="text-sm font-semibold">
+              {language === 'ar' ? 'الأكثر تحركاً (صعوداً وهبوطاً)' : 'Top Daily Movers (Gainers & Losers)'}
+            </h3>
             <span className="text-[11px] font-mono text-slate-400">
               {regionProfile.flag} {overview.asOfDate}
             </span>
@@ -1035,11 +1111,11 @@ export const OverviewPage: React.FC = () => {
             <table className="w-full text-xs">
               <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="text-start px-3 py-2 font-medium">Symbol</th>
-                  <th className="text-start px-3 py-2 font-medium">Sector</th>
-                  <th className="text-end px-3 py-2 font-medium">Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})</th>
-                  <th className="text-end px-3 py-2 font-medium">1D %</th>
-                  <th className="text-end px-3 py-2 font-medium">Rel Vol</th>
+                  <th className="text-start px-3 py-2 font-medium">{language === 'ar' ? 'الرمز' : 'Symbol'}</th>
+                  <th className="text-start px-3 py-2 font-medium">{language === 'ar' ? 'القطاع' : 'Sector'}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? `الإغلاق (${currency})` : `Close (${currency})`}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? 'اليوم %' : '1D %'}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? 'الحجم النسبي' : 'Rel Vol'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -1064,7 +1140,7 @@ export const OverviewPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-3 py-2 text-slate-600 dark:text-slate-300 truncate max-w-[160px]">
-                        {s.sector}
+                        {language === 'ar' ? translateSectorAr(s.sector) : s.sector}
                       </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums">
                         {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
@@ -1090,23 +1166,25 @@ export const OverviewPage: React.FC = () => {
         <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
             <h3 className="text-sm font-semibold">
-              {viewMode === 'research'
-                ? 'Highest Turnover & Statistical Anomalies'
-                : 'Most Active by Turnover'}
+              {language === 'ar'
+                ? 'الأسهم الأكثر تداولاً بالسيولة'
+                : viewMode === 'research'
+                  ? 'Highest Turnover & Statistical Anomalies'
+                  : 'Most Active by Turnover'}
             </h3>
             <span className="text-[11px] font-mono text-slate-400">
-              {regionProfile.countryName} Liquidity
+              {language === 'ar' ? `سيولة ${regionProfile.countryNameAr}` : `${regionProfile.countryName} Liquidity`}
             </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-slate-50 dark:bg-[#0F172A] text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="text-start px-3 py-2 font-medium">Symbol</th>
-                  <th className="text-end px-3 py-2 font-medium">Close ({marketRegion === 'EGX' ? currency : regionProfile.currencyCode})</th>
-                  <th className="text-end px-3 py-2 font-medium">Turnover</th>
-                  <th className="text-end px-3 py-2 font-medium">5D %</th>
-                  <th className="text-end px-3 py-2 font-medium">Rel Vol</th>
+                  <th className="text-start px-3 py-2 font-medium">{language === 'ar' ? 'الرمز' : 'Symbol'}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? `الإغلاق (${currency})` : `Close (${currency})`}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? `السيولة (${currency})` : 'Turnover'}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? '5 أيام %' : '5D %'}</th>
+                  <th className="text-end px-3 py-2 font-medium">{language === 'ar' ? 'الحجم النسبي' : 'Rel Vol'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -1152,7 +1230,9 @@ export const OverviewPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <Newspaper className="w-4 h-4 text-sky-500" />
             <h3 className="text-sm font-semibold">
-              {regionProfile.flag} {regionProfile.countryName} Live Market News Wire
+              {language === 'ar'
+                ? `${regionProfile.flag} أخبار ${regionProfile.countryNameAr} المباشرة`
+                : `${regionProfile.flag} ${regionProfile.countryName} Live Market News Wire`}
             </h3>
             {newsSources.length > 0 && (
               <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/10 text-sky-600 dark:text-sky-400">
@@ -1165,16 +1245,20 @@ export const OverviewPage: React.FC = () => {
             onClick={() => navigate('/news')}
             className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline"
           >
-            Full {marketRegion} News Feed →
+            {language === 'ar' ? `كامل أخبار ${regionProfile.countryNameAr} ←` : `Full ${marketRegion} News Feed →`}
           </button>
         </div>
         {newsLoading && news.length === 0 ? (
           <div className="p-4 text-xs text-slate-500 font-mono">
-            Loading live {regionProfile.countryName} headlines...
+            {language === 'ar'
+              ? `جاري تحميل أخبار ${regionProfile.countryNameAr} المباشرة...`
+              : `Loading live ${regionProfile.countryName} headlines...`}
           </div>
         ) : news.length === 0 ? (
           <div className="p-4 text-xs text-slate-500">
-            No live headlines currently returned for {regionProfile.countryName}.
+            {language === 'ar'
+              ? `لا توجد أخبار حالية لهذا السوق (${regionProfile.countryNameAr}).`
+              : `No live headlines currently returned for ${regionProfile.countryName}.`}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100 dark:divide-slate-800/80">

@@ -4,13 +4,13 @@ import { BookmarkPlus } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { filterStocksByScanner } from '../engines/marketScanner.ts';
+import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import {
   formatRegionalCompact,
   formatRegionalPrice,
   formatSignedPct,
 } from '../utils/formatters.ts';
-import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import type { ScannerRuleSet } from '../shared/types.ts';
 
 export const MarketScannerPage: React.FC = () => {

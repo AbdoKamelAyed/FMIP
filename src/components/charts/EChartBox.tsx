@@ -45,7 +45,7 @@ export const EChartBox: React.FC<EChartBoxProps> = ({
       backgroundColor: 'transparent',
       textStyle: {
         color: isDark ? '#94A3B8' : '#475569',
-        fontFamily: "'IBM Plex Mono', monospace",
+        fontFamily: "'Tajawal', 'Cairo', 'Plus Jakarta Sans', sans-serif",
         fontSize: 11,
       },
       ...option,

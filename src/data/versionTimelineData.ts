@@ -13,11 +13,39 @@ export interface VersionRelease {
 
 export const VERSION_RELEASES: VersionRelease[] = [
   {
+    version: 'v2.6.0',
+    codename: 'Universal 10-Currency Engine, Tajawal UI, Secure Admin, Post-Close Reports & Electron/APK',
+    releaseDate: '2026-12-08',
+    isLatest: true,
+    status: 'LIVE_PRODUCTION',
+    summaryEn:
+      'Major platform expansion introducing universal 10-currency display conversion across all stocks, metals, oils, and calculators; global Tajawal typography and natural Arabic localization; verified Firebase profiles and session telemetry; server-hardened Admin Workspace; full post-market EN/AR closing reports; interactive guided tour; and turnkey Electron Desktop & Android APK release configurations.',
+    summaryAr:
+      'تحديث رئيسي يقدّم التحويل الفوري الشامل عبر 10 عملات عالمية لجميع الشركات والسلع والحاسبات، تطبيق خط Tajawal وتحسين التعريب والمسميات، حسابات المستخدمين وتتبع الجلسات عبر Firebase، لوحة إدارة محمية بتحقق مشفر، تقارير إغلاق السوق باللغتين العربية والإنجليزية شاملة جميع الأسهم والمعادن والنفط والأخبار، دليل تفاعلي قابل للتخطي، وتجهيز إصدارات سطح المكتب Electron وتطبيق أندرويد APK.',
+    highlightsEn: [
+      'Universal 10-Currency Engine: Price any company, metal, oil, portfolio, calculator, or closing report in EGP, USD, SAR, AED, EUR, GBP, JPY, CNY, INR, or HKD.',
+      'Global Tajawal Typography & Refined Arabic Copy: Unified font styling across desktop, mobile, charts, and exported reports with natural Arabic terminology.',
+      'Verified Accounts, Profiles & Usage Tracking: Email/Password + Google registration, custom investor profiles, and live Firestore session analytics.',
+      'Hardened Admin Workspace & Site Settings: Server-side scrypt passcode verification, verified Firebase Admin governance, real server telemetry, and live maintenance/banner controls.',
+      'Post-Market Closing Reports (Standalone EN & AR): Complete all-stocks tables, live metals & oils, sector flows, and region-isolated news downloadable as standalone LTR English and RTL Arabic reports.',
+      'Electron Desktop & Android APK Release Packaging: Ready desktop wrapper (electron/main.cjs), Capacitor & Bubblewrap TWA APK configurations, plus interactive onboarding & updates guider.',
+    ],
+    highlightsAr: [
+      'تحويل العملات الشامل (10 عملات): عرض أسعار أي شركة أو معدن أو نفط أو محفظة أو حاسبة بالجنيه أو الدولار أو الريال أو الدرهم أو اليورو أو الإسترليني أو الين أو اليوان أو الروبية أو دولار هونغ كونغ.',
+      'تطبيق خط Tajawal وتحسين التعريب والمسميات: توحيد الخط في كافة الشاشات والرسوم البيانية والتقارير مع صياغة عربية واضحة وسهلة الاستخدام.',
+      'حسابات المستخدمين وتتبع الجلسات: إنشاء حساب بالبريد الإلكتروني أو جوجل مع ملف شخصي متكامل ومزامنة الجلسات في Firebase.',
+      'لوحة الإدارة المحمية وإعدادات الموقع: تحقق مشفر من الخادم، صلاحيات المشرف عبر Firebase، إحصائيات تشغيل حية، والتحكم في وضع الصيانة والدليل التفاعلي.',
+      'تقارير ما بعد إغلاق السوق (إنجليزي وعربي مستقلان): تشمل جميع أسهم السوق بدون حد أقصى والمعادن والنفط وأخبار السوق الحصرية وجاهزة للتنزيل والطباعة.',
+      'إصدارات سطح المكتب Electron والأندرويد APK: تجهيز ملفات تشغيل الحاسوب (Electron) وحزم بناء تطبيق أندرويد (Capacitor / TWA) مع جولة إرشادية تفاعلية قابلة للتخطي.',
+    ],
+    tags: ['10 Currencies', 'Tajawal Font', 'Admin Workspace', 'Post-Close Reports', 'Electron Desktop', 'Android APK', 'v2.6'],
+  },
+  {
     version: 'v2.5.0',
     codename: 'AAOIFI Shariah Engine, Merged Global Terminal & Automated Daily Reports',
     releaseDate: '2026-12-07',
-    isLatest: true,
-    status: 'LIVE_PRODUCTION',
+    isLatest: false,
+    status: 'STABLE',
     summaryEn:
       'Complete platform upgrade introducing the AAOIFI Shariah Standard No. 21 screening & dividend purification engine, crisp FMIP brand icons & global company logos, instant 3s stock/chart ticks, instant RSS news with full sort & multi-facet filtering, merged 9-market watchlists, live-recomputed sectors, and automated ECharts daily reports for every market.',
     summaryAr:

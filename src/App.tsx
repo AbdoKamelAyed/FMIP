@@ -30,6 +30,7 @@ import { GoldHubPage } from './pages/GoldHubPage.tsx';
 import { CalculatorEnginePage } from './pages/CalculatorEnginePage.tsx';
 import { VersionTimelinePage } from './pages/VersionTimelinePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
+import { AdminWorkspacePage } from './pages/AdminWorkspacePage.tsx';
 
 const Bootstrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const bootstrapMarketData = useAppStore((s) => s.bootstrapMarketData);
@@ -108,6 +109,7 @@ export default function App() {
                   <Route path="/calculators" element={<CalculatorEnginePage />} />
                   <Route path="/updates" element={<VersionTimelinePage />} />
                   <Route path="/settings" element={<SettingsPage />} />
+                  <Route path="/admin" element={<AdminWorkspacePage />} />
                   <Route path="/index.html" element={<OverviewPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>

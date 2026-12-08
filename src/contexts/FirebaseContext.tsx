@@ -1,19 +1,35 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase.ts';
+import { normalizeDisplayCurrency } from '../utils/currencyConverter.ts';
 import type {
   DisplayCurrency,
   LanguageCode,
+  MarketRegion,
   PortfolioItemInput,
   ScannerRuleSet,
   ThemeMode,
@@ -41,11 +57,75 @@ export interface SavedReportDoc {
   createdAtLabel: string;
 }
 
+export interface UserProfileDoc {
+  uid: string;
+  displayName: string;
+  handle: string;
+  country: string;
+  roleTitle: string;
+  bio: string;
+  preferredCurrency: DisplayCurrency;
+  role: 'USER';
+  updatedAtLabel?: string;
+}
+
+export interface UserSessionDoc {
+  sessionId: string;
+  userId: string;
+  userLabel: string;
+  marketRegion: MarketRegion;
+  currency: DisplayCurrency;
+  language: LanguageCode;
+  platform: 'WEB' | 'ELECTRON' | 'ANDROID_APK';
+  activeRoute: string;
+  actionCount: number;
+  startedAtLabel: string;
+  lastSeenAtLabel: string;
+}
+
+export interface SiteSettingsDoc {
+  siteMode: 'LIVE' | 'MAINTENANCE';
+  cacheTtlSeconds: number;
+  guiderEnabled: boolean;
+  guiderVersion: string;
+  bannerMessageEn: string;
+  bannerMessageAr: string;
+  updatedAtLabel?: string;
+}
+
+export const DEFAULT_SITE_SETTINGS: SiteSettingsDoc = {
+  siteMode: 'LIVE',
+  cacheTtlSeconds: 30,
+  guiderEnabled: true,
+  guiderVersion: 'v2.6',
+  bannerMessageEn: '',
+  bannerMessageAr: '',
+};
+
 interface FirebaseContextValue {
   user: User | null;
   authReady: boolean;
+  isFirebaseAdmin: boolean;
   signIn: () => Promise<void>;
+  registerWithEmail: (email: string, password: string, displayName: string) => Promise<{ verificationSent: boolean }>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshAuthUser: () => Promise<void>;
   logout: () => Promise<void>;
+  userProfile: UserProfileDoc | null;
+  saveUserProfile: (profile: Omit<UserProfileDoc, 'uid' | 'role' | 'updatedAtLabel'>) => Promise<void>;
+  siteSettings: SiteSettingsDoc;
+  saveSiteSettings: (settings: Omit<SiteSettingsDoc, 'updatedAtLabel'>) => Promise<void>;
+  refreshSiteSettings: () => Promise<void>;
+  trackSessionActivity: (state: {
+    marketRegion: MarketRegion;
+    currency: DisplayCurrency;
+    language: LanguageCode;
+    activeRoute: string;
+  }) => void;
+  adminProfiles: UserProfileDoc[];
+  adminSessions: UserSessionDoc[];
+  loadAdminCollections: () => Promise<void>;
   watchlists: WatchlistDoc[];
   portfolios: PortfolioItemInput[];
   transactions: TransactionRecord[];
@@ -177,9 +257,52 @@ function readLocal<T>(key: string, fallback: T): T {
   }
 }
 
+function detectClientPlatform(): 'WEB' | 'ELECTRON' | 'ANDROID_APK' {
+  if (typeof window === 'undefined') return 'WEB';
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('electron') || (window as unknown as { fmipDesktop?: unknown }).fmipDesktop) {
+    return 'ELECTRON';
+  }
+  if (ua.includes('wv') || window.matchMedia('(display-mode: standalone)').matches && ua.includes('android')) {
+    return 'ANDROID_APK';
+  }
+  return 'WEB';
+}
+
+const ADMIN_EMAIL = 'abdokamel200514@gmail.com';
+
 export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+
+  const [userProfile, setUserProfile] = useState<UserProfileDoc | null>(() =>
+    readLocal<UserProfileDoc | null>('fmip_local_profile', null),
+  );
+  const [siteSettings, setSiteSettings] = useState<SiteSettingsDoc>(() =>
+    readLocal<SiteSettingsDoc>('fmip_site_settings', DEFAULT_SITE_SETTINGS),
+  );
+  const [adminProfiles, setAdminProfiles] = useState<UserProfileDoc[]>([]);
+  const [adminSessions, setAdminSessions] = useState<UserSessionDoc[]>([]);
+
+  const sessionIdRef = useRef<string>('');
+  if (!sessionIdRef.current) {
+    try {
+      const existing = sessionStorage.getItem('fmip_session_id');
+      if (existing && /^[a-zA-Z0-9_\-]+$/.test(existing)) {
+        sessionIdRef.current = existing;
+      } else {
+        const created = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem('fmip_session_id', created);
+        sessionIdRef.current = created;
+      }
+    } catch {
+      sessionIdRef.current = `sess_${Date.now()}`;
+    }
+  }
+  const sessionCreatedRef = useRef<boolean>(false);
+  const lastSessionWriteMsRef = useRef<number>(0);
+  const sessionActionsRef = useRef<number>(1);
+  const lastTrackedRouteRef = useRef<string>('');
 
   const [watchlists, setWatchlists] = useState<WatchlistDoc[]>(() => {
     const saved = readLocal<WatchlistDoc[]>('fmip_watchlists', DEFAULT_WATCHLISTS);
@@ -202,6 +325,38 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     readLocal('fmip_reports', []),
   );
 
+  const isFirebaseAdmin = Boolean(
+    user && user.emailVerified && user.email?.toLowerCase() === ADMIN_EMAIL,
+  );
+
+  const refreshSiteSettings = useCallback(async () => {
+    try {
+      const snap = await getDoc(doc(db, 'siteSettings', 'global'));
+      if (snap.exists()) {
+        const d = snap.data();
+        const next: SiteSettingsDoc = {
+          siteMode: d.siteMode === 'MAINTENANCE' ? 'MAINTENANCE' : 'LIVE',
+          cacheTtlSeconds: Number(d.cacheTtlSeconds ?? 30),
+          guiderEnabled: typeof d.guiderEnabled === 'boolean' ? d.guiderEnabled : true,
+          guiderVersion: String(d.guiderVersion ?? 'v2.6'),
+          bannerMessageEn: String(d.bannerMessageEn ?? ''),
+          bannerMessageAr: String(d.bannerMessageAr ?? ''),
+          updatedAtLabel: d.updatedAt?.toDate
+            ? d.updatedAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
+            : undefined,
+        };
+        setSiteSettings(next);
+        localStorage.setItem('fmip_site_settings', JSON.stringify(next));
+      }
+    } catch {
+      // keep local cached site settings on transient offline state
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSiteSettings();
+  }, [refreshSiteSettings]);
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
       setUser(u);
@@ -209,6 +364,42 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
     return () => unsub();
   }, []);
+
+  // Load user profile once when verified user authenticates
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified) return;
+    let active = true;
+    void (async () => {
+      try {
+        const ref = doc(db, 'userProfiles', user.uid);
+        const snap = await getDoc(ref);
+        if (!active) return;
+        if (snap.exists()) {
+          const d = snap.data();
+          const prof: UserProfileDoc = {
+            uid: user.uid,
+            displayName: String(d.displayName ?? user.displayName ?? 'Investor'),
+            handle: String(d.handle ?? ''),
+            country: String(d.country ?? 'Egypt'),
+            roleTitle: String(d.roleTitle ?? 'Market Analyst'),
+            bio: String(d.bio ?? ''),
+            preferredCurrency: normalizeDisplayCurrency(d.preferredCurrency, 'EGP'),
+            role: 'USER',
+            updatedAtLabel: d.updatedAt?.toDate
+              ? d.updatedAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
+              : undefined,
+          };
+          setUserProfile(prof);
+          localStorage.setItem('fmip_local_profile', JSON.stringify(prof));
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `userProfiles/${user.uid}`);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authReady, user]);
 
   // Firestore real-time listeners when authenticated & verified
   useEffect(() => {
@@ -245,7 +436,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               return {
                 id: d.id,
                 name: String(data.name ?? 'Portfolio'),
-                baseCurrency: data.baseCurrency === 'USD' ? 'USD' : 'EGP',
+                baseCurrency: normalizeDisplayCurrency(data.baseCurrency, 'EGP'),
                 cashBalance: Number(data.cashBalance ?? 0),
                 benchmarkSymbol: String(data.benchmarkSymbol ?? 'EGX30.INDX'),
               };
@@ -337,7 +528,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 quantity: Number(data.quantity ?? 0),
                 price: Number(data.price ?? 0),
                 fees: Number(data.fees ?? 0),
-                currency: data.currency === 'USD' ? 'USD' : 'EGP',
+                currency: normalizeDisplayCurrency(data.currency, 'EGP'),
                 executedAt: String(data.executedAt ?? '2026-12-02'),
                 notes: String(data.notes ?? ''),
               };
@@ -354,9 +545,282 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await signInWithPopup(auth, googleProvider);
   };
 
+  const registerWithEmail = async (email: string, password: string, displayName: string) => {
+    const cleanEmail = email.trim();
+    const cleanName = displayName.trim().slice(0, 80) || 'Investor';
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    await updateProfile(cred.user, { displayName: cleanName });
+    let verificationSent = false;
+    try {
+      await sendEmailVerification(cred.user);
+      verificationSent = true;
+    } catch {
+      verificationSent = false;
+    }
+    const localProf: UserProfileDoc = {
+      uid: cred.user.uid,
+      displayName: cleanName,
+      handle: cleanEmail.split('@')[0].replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 40),
+      country: 'Egypt',
+      roleTitle: 'Investor',
+      bio: '',
+      preferredCurrency: 'EGP',
+      role: 'USER',
+    };
+    setUserProfile(localProf);
+    localStorage.setItem('fmip_local_profile', JSON.stringify(localProf));
+    setUser({ ...cred.user });
+    return { verificationSent };
+  };
+
+  const signInWithEmail = async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  };
+
+  const resendVerificationEmail = async () => {
+    if (auth.currentUser && !auth.currentUser.emailVerified) {
+      await sendEmailVerification(auth.currentUser);
+    }
+  };
+
+  const refreshAuthUser = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    setUser(auth.currentUser ? ({ ...auth.currentUser } as User) : null);
+  };
+
   const logout = async () => {
     await signOut(auth);
   };
+
+  const saveUserProfile = async (
+    profile: Omit<UserProfileDoc, 'uid' | 'role' | 'updatedAtLabel'>,
+  ) => {
+    const uid = user?.uid ?? 'local_guest';
+    const clean: UserProfileDoc = {
+      uid,
+      displayName: profile.displayName.trim().slice(0, 80) || 'Investor',
+      handle: profile.handle.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 40),
+      country: profile.country.trim().slice(0, 60),
+      roleTitle: profile.roleTitle.trim().slice(0, 80),
+      bio: profile.bio.trim().slice(0, 500),
+      preferredCurrency: normalizeDisplayCurrency(profile.preferredCurrency, 'EGP'),
+      role: 'USER',
+      updatedAtLabel: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    setUserProfile(clean);
+    localStorage.setItem('fmip_local_profile', JSON.stringify(clean));
+
+    if (user && user.emailVerified) {
+      try {
+        await updateProfile(user, { displayName: clean.displayName });
+      } catch {
+        // non-critical Auth profile display update
+      }
+      const ref = doc(db, 'userProfiles', user.uid);
+      try {
+        const existingSnap = await getDoc(ref);
+        if (existingSnap.exists()) {
+          await updateDoc(ref, {
+            displayName: clean.displayName,
+            handle: clean.handle,
+            country: clean.country,
+            roleTitle: clean.roleTitle,
+            bio: clean.bio,
+            preferredCurrency: clean.preferredCurrency,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            uid: user.uid,
+            displayName: clean.displayName,
+            handle: clean.handle,
+            country: clean.country,
+            roleTitle: clean.roleTitle,
+            bio: clean.bio,
+            preferredCurrency: clean.preferredCurrency,
+            role: 'USER',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `userProfiles/${user.uid}`);
+      }
+    }
+  };
+
+  const saveSiteSettings = async (settings: Omit<SiteSettingsDoc, 'updatedAtLabel'>) => {
+    const clean: SiteSettingsDoc = {
+      siteMode: settings.siteMode === 'MAINTENANCE' ? 'MAINTENANCE' : 'LIVE',
+      cacheTtlSeconds: Math.min(3600, Math.max(10, Math.round(settings.cacheTtlSeconds))),
+      guiderEnabled: Boolean(settings.guiderEnabled),
+      guiderVersion: settings.guiderVersion.trim().slice(0, 20) || 'v2.6',
+      bannerMessageEn: settings.bannerMessageEn.trim().slice(0, 200),
+      bannerMessageAr: settings.bannerMessageAr.trim().slice(0, 200),
+      updatedAtLabel: new Date().toISOString().slice(0, 16).replace('T', ' '),
+    };
+    setSiteSettings(clean);
+    localStorage.setItem('fmip_site_settings', JSON.stringify(clean));
+
+    if (isFirebaseAdmin && user) {
+      try {
+        await setDoc(doc(db, 'siteSettings', 'global'), {
+          siteMode: clean.siteMode,
+          cacheTtlSeconds: clean.cacheTtlSeconds,
+          guiderEnabled: clean.guiderEnabled,
+          guiderVersion: clean.guiderVersion,
+          bannerMessageEn: clean.bannerMessageEn,
+          bannerMessageAr: clean.bannerMessageAr,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'siteSettings/global');
+      }
+    }
+  };
+
+  const trackSessionActivity = useCallback(
+    (state: {
+      marketRegion: MarketRegion;
+      currency: DisplayCurrency;
+      language: LanguageCode;
+      activeRoute: string;
+    }) => {
+      if (state.activeRoute !== lastTrackedRouteRef.current) {
+        lastTrackedRouteRef.current = state.activeRoute;
+        sessionActionsRef.current += 1;
+      }
+      const nowMs = Date.now();
+      const elapsedMs = nowMs - lastSessionWriteMsRef.current;
+      // Save local telemetry entry cleanly
+      try {
+        const localSess: UserSessionDoc = {
+          sessionId: sessionIdRef.current,
+          userId: user?.uid ?? 'local_guest',
+          userLabel:
+            userProfile?.displayName ||
+            user?.displayName ||
+            (user?.email ? user.email.split('@')[0] : 'Local Session'),
+          marketRegion: state.marketRegion,
+          currency: state.currency,
+          language: state.language,
+          platform: detectClientPlatform(),
+          activeRoute: state.activeRoute.slice(0, 120) || '/',
+          actionCount: sessionActionsRef.current,
+          startedAtLabel: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          lastSeenAtLabel: new Date().toISOString().slice(0, 16).replace('T', ' '),
+        };
+        localStorage.setItem('fmip_current_session', JSON.stringify(localSess));
+      } catch {
+        // ignore storage errors
+      }
+
+      if (!authReady || !user || !user.emailVerified) return;
+      if (sessionCreatedRef.current && elapsedMs < 60_000) return;
+
+      lastSessionWriteMsRef.current = nowMs;
+      const sessId = sanitizeId(sessionIdRef.current);
+      const userLabel = (
+        userProfile?.displayName ||
+        user.displayName ||
+        user.email?.split('@')[0] ||
+        'Verified User'
+      ).slice(0, 80);
+      const ref = doc(db, 'sessions', sessId);
+
+      void (async () => {
+        try {
+          if (!sessionCreatedRef.current) {
+            const existing = await getDoc(ref);
+            sessionCreatedRef.current = true;
+            if (!existing.exists()) {
+              await setDoc(ref, {
+                sessionId: sessId,
+                userId: user.uid,
+                userLabel,
+                marketRegion: state.marketRegion,
+                currency: state.currency,
+                language: state.language,
+                platform: detectClientPlatform(),
+                activeRoute: state.activeRoute.slice(0, 120) || '/',
+                actionCount: Math.max(1, sessionActionsRef.current),
+                startedAt: serverTimestamp(),
+                lastSeenAt: serverTimestamp(),
+              });
+              return;
+            }
+          }
+          await updateDoc(ref, {
+            userLabel,
+            marketRegion: state.marketRegion,
+            currency: state.currency,
+            language: state.language,
+            platform: detectClientPlatform(),
+            activeRoute: state.activeRoute.slice(0, 120) || '/',
+            actionCount: Math.max(1, sessionActionsRef.current),
+            lastSeenAt: serverTimestamp(),
+          });
+        } catch {
+          // non-blocking session heartbeat
+        }
+      })();
+    },
+    [authReady, user, userProfile?.displayName],
+  );
+
+  const loadAdminCollections = useCallback(async () => {
+    if (!isFirebaseAdmin) return;
+    try {
+      const [profSnap, sessSnap] = await Promise.all([
+        getDocs(query(collection(db, 'userProfiles'), limit(50))),
+        getDocs(query(collection(db, 'sessions'), orderBy('lastSeenAt', 'desc'), limit(50))),
+      ]);
+      setAdminProfiles(
+        profSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            uid: d.id,
+            displayName: String(data.displayName ?? 'User'),
+            handle: String(data.handle ?? ''),
+            country: String(data.country ?? ''),
+            roleTitle: String(data.roleTitle ?? ''),
+            bio: String(data.bio ?? ''),
+            preferredCurrency: normalizeDisplayCurrency(data.preferredCurrency, 'EGP'),
+            role: 'USER',
+            updatedAtLabel: data.updatedAt?.toDate
+              ? data.updatedAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
+              : '',
+          };
+        }),
+      );
+      setAdminSessions(
+        sessSnap.docs.map((d) => {
+          const data = d.data();
+          return {
+            sessionId: d.id,
+            userId: String(data.userId ?? ''),
+            userLabel: String(data.userLabel ?? 'User'),
+            marketRegion: (data.marketRegion as MarketRegion) ?? 'EGX',
+            currency: normalizeDisplayCurrency(data.currency, 'EGP'),
+            language: data.language === 'ar' ? 'ar' : 'en',
+            platform: (data.platform as UserSessionDoc['platform']) ?? 'WEB',
+            activeRoute: String(data.activeRoute ?? '/'),
+            actionCount: Number(data.actionCount ?? 1),
+            startedAtLabel: data.startedAt?.toDate
+              ? data.startedAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
+              : '',
+            lastSeenAtLabel: data.lastSeenAt?.toDate
+              ? data.lastSeenAt.toDate().toISOString().slice(0, 16).replace('T', ' ')
+              : '',
+          };
+        }),
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'userProfiles|sessions');
+    }
+  }, [isFirebaseAdmin]);
 
   const saveWatchlist = async (wl: WatchlistDoc) => {
     const id = sanitizeId(wl.id);
@@ -408,7 +872,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const clean: PortfolioItemInput = {
       id,
       name: pf.name.slice(0, 80),
-      baseCurrency: pf.baseCurrency,
+      baseCurrency: normalizeDisplayCurrency(pf.baseCurrency, 'EGP'),
       cashBalance: Math.max(0, pf.cashBalance),
       benchmarkSymbol: pf.benchmarkSymbol.slice(0, 24),
     };
@@ -438,13 +902,17 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const addTransaction = async (tx: Omit<TransactionRecord, 'id'>) => {
     const txId = sanitizeId(`tx_${Date.now()}`);
     const pfId = sanitizeId(tx.portfolioId);
-    const rec: TransactionRecord = { ...tx, id: txId, portfolioId: pfId };
+    const rec: TransactionRecord = {
+      ...tx,
+      id: txId,
+      portfolioId: pfId,
+      currency: normalizeDisplayCurrency(tx.currency, 'EGP'),
+    };
     const next = [...transactions, rec];
     setTransactions(next);
     localStorage.setItem('fmip_transactions', JSON.stringify(next));
 
     if (user && user.emailVerified) {
-      // Ensure parent portfolio doc exists in Firestore first
       const pf = portfolios.find((p) => p.id === pfId) ?? DEFAULT_PORTFOLIOS[0];
       await savePortfolio({ ...pf, id: pfId });
       try {
@@ -456,7 +924,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           quantity: Math.max(0.0001, tx.quantity),
           price: Math.max(0, tx.price),
           fees: Math.max(0, tx.fees),
-          currency: tx.currency,
+          currency: rec.currency,
           executedAt: tx.executedAt.slice(0, 10),
           notes: tx.notes.slice(0, 300),
           createdAt: serverTimestamp(),
@@ -545,13 +1013,30 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     defaultSymbol: string;
   }) => {
     if (!user || !user.emailVerified) return;
+    const ref = doc(db, 'users', user.uid);
     try {
-      await setDoc(doc(db, 'users', user.uid), {
-        uid: user.uid,
-        ...prefs,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          language: prefs.language,
+          theme: prefs.theme,
+          viewMode: prefs.viewMode,
+          currency: normalizeDisplayCurrency(prefs.currency, 'EGP'),
+          defaultSymbol: prefs.defaultSymbol.slice(0, 24) || 'COMI.EGX',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          uid: user.uid,
+          language: prefs.language,
+          theme: prefs.theme,
+          viewMode: prefs.viewMode,
+          currency: normalizeDisplayCurrency(prefs.currency, 'EGP'),
+          defaultSymbol: prefs.defaultSymbol.slice(0, 24) || 'COMI.EGX',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
     }
@@ -562,8 +1047,22 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       value={{
         user,
         authReady,
+        isFirebaseAdmin,
         signIn,
+        registerWithEmail,
+        signInWithEmail,
+        resendVerificationEmail,
+        refreshAuthUser,
         logout,
+        userProfile,
+        saveUserProfile,
+        siteSettings,
+        saveSiteSettings,
+        refreshSiteSettings,
+        trackSessionActivity,
+        adminProfiles,
+        adminSessions,
+        loadAdminCollections,
         watchlists,
         portfolios,
         transactions,

@@ -9,7 +9,8 @@ import {
 } from '../../engines/calculatorEngine.ts';
 import { ChartFrame } from '../common/ChartFrame.tsx';
 import { EChartBox } from '../charts/EChartBox.tsx';
-import type { LanguageCode, MacroIndicator } from '../../shared/types.ts';
+import { SUPPORTED_CURRENCIES } from '../../utils/currencyConverter.ts';
+import type { DisplayCurrency, LanguageCode, MacroIndicator } from '../../shared/types.ts';
 
 interface EconomicCalculatorPanelProps {
   language: LanguageCode;
@@ -40,7 +41,7 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
     return cbeInf?.value ?? 24.0;
   }, [worldBankMacro, cbeAndFx]);
 
-  const [baseCurrency, setBaseCurrency] = useState<'EGP' | 'USD' | 'SAR' | 'AED'>('EGP');
+  const [baseCurrency, setBaseCurrency] = useState<DisplayCurrency>('EGP');
   const [principal, setPrincipal] = useState<number>(250000);
   const [monthlyContribution, setMonthlyContribution] = useState<number>(5000);
   const [annualNominalRatePct, setAnnualNominalRatePct] = useState<number>(latestCbeDeposit);
@@ -239,22 +240,18 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 {isAr ? 'العائد الاسمي مقابل التضخم' : 'Compound Yield & Inflation'}
               </h3>
-              <div className="flex border border-slate-200 dark:border-slate-700 rounded-md overflow-hidden text-[11px] font-mono">
-                {(['EGP', 'USD', 'SAR', 'AED'] as const).map((cur) => (
-                  <button
-                    key={cur}
-                    type="button"
-                    onClick={() => setBaseCurrency(cur)}
-                    className={`px-2 py-1 font-semibold ${
-                      baseCurrency === cur
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {cur}
-                  </button>
+              <select
+                aria-label={isAr ? 'العملة الأساسية' : 'Base currency'}
+                value={baseCurrency}
+                onChange={(e) => setBaseCurrency(e.target.value as DisplayCurrency)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+              >
+                {SUPPORTED_CURRENCIES.map((cur) => (
+                  <option key={cur.code} value={cur.code}>
+                    {cur.code} · {isAr ? cur.nameAr : cur.name}
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs">

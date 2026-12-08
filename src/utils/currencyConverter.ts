@@ -1,79 +1,91 @@
-import type { DisplayCurrency, MarketRegion } from '../shared/types.ts';
+import type { DisplayCurrency } from '../shared/types.ts';
+import { convertBetweenCurrencies, FX_PER_USD } from './formatters.ts';
 
-export const SUPPORTED_CURRENCIES: { code: DisplayCurrency | 'SAR' | 'AED' | 'EUR' | 'GBP' | 'JPY' | 'CNY' | 'INR' | 'HKD'; symbol: string; name: string; nameAr: string }[] = [
-  { code: 'EGP', symbol: 'EGP', name: 'Egyptian Pound', nameAr: 'جنيه مصري' },
-  { code: 'USD', symbol: '$', name: 'US Dollar', nameAr: 'دولار أمريكي' },
-  { code: 'SAR', symbol: 'SAR', name: 'Saudi Riyal', nameAr: 'ريال سعودي' },
-  { code: 'AED', symbol: 'AED', name: 'UAE Dirham', nameAr: 'درهم إماراتي' },
-  { code: 'EUR', symbol: '€', name: 'Euro', nameAr: 'يورو' },
-  { code: 'GBP', symbol: '£', name: 'British Pound', nameAr: 'جنيه إسترليني' },
-  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', nameAr: 'ين ياباني' },
-  { code: 'CNY', symbol: '¥', name: 'Chinese Yuan', nameAr: 'يوان صيني' },
-  { code: 'INR', symbol: '₹', name: 'Indian Rupee', nameAr: 'روبية هندية' },
+export const SUPPORTED_CURRENCIES: {
+  code: DisplayCurrency;
+  symbol: string;
+  name: string;
+  nameAr: string;
+}[] = [
+  { code: 'EGP', symbol: 'EGP', name: 'Egyptian Pound', nameAr: 'الجنيه المصري' },
+  { code: 'USD', symbol: '$', name: 'US Dollar', nameAr: 'الدولار الأمريكي' },
+  { code: 'SAR', symbol: 'SAR', name: 'Saudi Riyal', nameAr: 'الريال السعودي' },
+  { code: 'AED', symbol: 'AED', name: 'UAE Dirham', nameAr: 'الدرهم الإماراتي' },
+  { code: 'EUR', symbol: '€', name: 'Euro', nameAr: 'اليورو الأوروبي' },
+  { code: 'GBP', symbol: '£', name: 'British Pound', nameAr: 'الجنيه الإسترليني' },
+  { code: 'JPY', symbol: '¥', name: 'Japanese Yen', nameAr: 'الين الياباني' },
+  { code: 'CNY', symbol: '¥', name: 'Chinese Yuan', nameAr: 'اليوان الصيني' },
+  { code: 'INR', symbol: '₹', name: 'Indian Rupee', nameAr: 'الروبية الهندية' },
   { code: 'HKD', symbol: 'HK$', name: 'Hong Kong Dollar', nameAr: 'دولار هونغ كونغ' },
 ];
+
+export const DISPLAY_CURRENCY_CODES: DisplayCurrency[] = SUPPORTED_CURRENCIES.map((c) => c.code);
+
+export function isDisplayCurrency(value: unknown): value is DisplayCurrency {
+  return typeof value === 'string' && DISPLAY_CURRENCY_CODES.includes(value as DisplayCurrency);
+}
+
+export function normalizeDisplayCurrency(value: unknown, fallback: DisplayCurrency = 'EGP'): DisplayCurrency {
+  if (typeof value === 'string') {
+    const upper = value.trim().toUpperCase();
+    if (isDisplayCurrency(upper)) return upper;
+  }
+  return fallback;
+}
 
 export function convertCurrency(
   amount: number,
   fromCurrency: string,
   toCurrency: string,
-  rates: { usdEgp: number; sarUsd: number; aedUsd: number; gbpUsd: number; jpyUsd: number; cnyUsd: number; inrUsd: number; hkdUsd: number } = {
-    usdEgp: 54.07,
-    sarUsd: 3.75,
-    aedUsd: 3.67,
-    gbpUsd: 0.77,
-    jpyUsd: 160.68,
-    cnyUsd: 7.24,
-    inrUsd: 84.85,
-    hkdUsd: 7.83,
-  },
+  rates: Partial<{
+    usdEgp: number;
+    sarUsd: number;
+    aedUsd: number;
+    eurUsd: number;
+    gbpUsd: number;
+    jpyUsd: number;
+    cnyUsd: number;
+    inrUsd: number;
+    hkdUsd: number;
+  }> = {},
 ): { converted: number; symbol: string } {
-  const from = fromCurrency.toUpperCase();
-  const to = toCurrency.toUpperCase();
-  if (from === to) return { converted: amount, symbol: to };
+  const from = (fromCurrency || 'EGP').toUpperCase();
+  const to = (toCurrency || 'EGP').toUpperCase();
+  const usdEgp = rates.usdEgp && rates.usdEgp > 0 ? rates.usdEgp : FX_PER_USD.EGP;
+  const perUsd: Record<string, number> = {
+    USD: 1,
+    EGP: usdEgp,
+    SAR: rates.sarUsd && rates.sarUsd > 0 ? rates.sarUsd : FX_PER_USD.SAR,
+    AED: rates.aedUsd && rates.aedUsd > 0 ? rates.aedUsd : FX_PER_USD.AED,
+    EUR: rates.eurUsd && rates.eurUsd > 0 ? rates.eurUsd : FX_PER_USD.EUR,
+    GBP: rates.gbpUsd && rates.gbpUsd > 0 ? rates.gbpUsd : FX_PER_USD.GBP,
+    JPY: rates.jpyUsd && rates.jpyUsd > 0 ? rates.jpyUsd : FX_PER_USD.JPY,
+    CNY: rates.cnyUsd && rates.cnyUsd > 0 ? rates.cnyUsd : FX_PER_USD.CNY,
+    INR: rates.inrUsd && rates.inrUsd > 0 ? rates.inrUsd : FX_PER_USD.INR,
+    HKD: rates.hkdUsd && rates.hkdUsd > 0 ? rates.hkdUsd : FX_PER_USD.HKD,
+  };
 
-  // 1. Convert source to USD first
-  let amountUsd = amount;
-  if (from === 'EGP') {
-    amountUsd = amount / rates.usdEgp;
-  } else if (from === 'SAR') {
-    amountUsd = amount / rates.sarUsd;
-  } else if (from === 'AED') {
-    amountUsd = amount / rates.aedUsd;
-  } else if (from === 'GBP') {
-    amountUsd = amount * rates.gbpUsd;
-  } else if (from === 'JPY') {
-    amountUsd = amount / rates.jpyUsd;
-  } else if (from === 'CNY') {
-    amountUsd = amount / rates.cnyUsd;
-  } else if (from === 'INR') {
-    amountUsd = amount / rates.inrUsd;
-  } else if (from === 'HKD') {
-    amountUsd = amount / rates.hkdUsd;
-  } else if (from === 'GBX') {
-    amountUsd = (amount / 100);
+  if (from === to) {
+    const match = SUPPORTED_CURRENCIES.find((c) => c.code === to);
+    return { converted: amount, symbol: match?.symbol ?? to };
   }
 
-  // 2. Convert USD to target currency
+  let amountUsd = amount;
+  if (from === 'GBX') {
+    amountUsd = (amount / 100) / perUsd.GBP;
+  } else if (perUsd[from] && perUsd[from] > 0) {
+    amountUsd = amount / perUsd[from];
+  } else {
+    amountUsd = convertBetweenCurrencies(amount, from, 'USD', usdEgp);
+  }
+
   let finalVal = amountUsd;
-  if (to === 'EGP') {
-    finalVal = amountUsd * rates.usdEgp;
-  } else if (to === 'SAR') {
-    finalVal = amountUsd * rates.sarUsd;
-  } else if (to === 'AED') {
-    finalVal = amountUsd * rates.aedUsd;
-  } else if (to === 'GBP') {
-    finalVal = amountUsd / rates.gbpUsd;
-  } else if (to === 'JPY') {
-    finalVal = amountUsd * rates.jpyUsd;
-  } else if (to === 'CNY') {
-    finalVal = amountUsd * rates.cnyUsd;
-  } else if (to === 'INR') {
-    finalVal = amountUsd * rates.inrUsd;
-  } else if (to === 'HKD') {
-    finalVal = amountUsd * rates.hkdUsd;
-  } else if (to === 'GBX') {
-    finalVal = amountUsd * 100;
+  if (to === 'GBX') {
+    finalVal = amountUsd * perUsd.GBP * 100;
+  } else if (perUsd[to]) {
+    finalVal = amountUsd * perUsd[to];
+  } else {
+    finalVal = convertBetweenCurrencies(amountUsd, 'USD', to, usdEgp);
   }
 
   const match = SUPPORTED_CURRENCIES.find((c) => c.code === to);

@@ -1,0 +1,30 @@
+{
+  "packageId": "com.fmip.terminal",
+  "name": "FMIP — Financial Market Intelligence Platform",
+  "launcherName": "FMIP",
+  "display": "standalone",
+  "themeColor": "#0B1120",
+  "navigationColor": "#0B1120",
+  "backgroundColor": "#0B1120",
+  "enableNotifications": true,
+  "startUrl": "/index.html",
+  "iconUrl": "/pwa-512x512.png",
+  "maskableIconUrl": "/pwa-maskable-512x512.png",
+  "appVersionName": "2.6.0",
+  "appVersionCode": 20600,
+  "shortcuts": [
+    {
+      "name": "Global Markets",
+      "shortName": "Markets",
+      "url": "/markets",
+      "chosenIconUrl": "/pwa-192x192.png"
+    },
+    {
+      "name": "Closing Reports",
+      "shortName": "Reports",
+      "url": "/reports",
+      "chosenIconUrl": "/pwa-192x192.png"
+    }
+  ],
+  "generatorApp": "FMIP-TWA-Builder"
+}

@@ -550,7 +550,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
                         liveTicks?.indices?.[symRegion]?.price ??
                         0
                       ).toLocaleString('en-US', { maximumFractionDigits: 2 })} PTS`
-                    : `${formatRegionalPrice(
+                    : formatRegionalPrice(
                         microstructure?.topOfBook?.last ??
                           liveBars[liveBars.length - 1]?.close ??
                           activeStock?.close ??
@@ -558,7 +558,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
                         nativeCur,
                         currency,
                         usdEgp,
-                      )} ${nativeCur === 'EGP' ? currency : ''}`}
+                      )}
                 </strong>
                 {(activeStock || microstructure?.topOfBook || liveTicks?.indices?.[symRegion]) && (
                   <span
@@ -718,6 +718,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
               structure={structure}
               chartStyle={chartStyle}
               overlays={overlays}
+              nativeCurrency={nativeCur}
               height={420}
             />
           ) : (

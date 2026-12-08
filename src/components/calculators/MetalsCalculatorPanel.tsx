@@ -10,7 +10,8 @@ import {
 } from '../../engines/calculatorEngine.ts';
 import { ChartFrame } from '../common/ChartFrame.tsx';
 import { EChartBox } from '../charts/EChartBox.tsx';
-import type { LanguageCode } from '../../shared/types.ts';
+import { SUPPORTED_CURRENCIES } from '../../utils/currencyConverter.ts';
+import type { DisplayCurrency, LanguageCode } from '../../shared/types.ts';
 
 interface MetalsCalculatorPanelProps {
   language: LanguageCode;
@@ -31,7 +32,7 @@ export const MetalsCalculatorPanel: React.FC<MetalsCalculatorPanelProps> = ({
 }) => {
   const isAr = language === 'ar';
 
-  const [displayCurrency, setDisplayCurrency] = useState<'EGP' | 'USD' | 'SAR' | 'AED'>('EGP');
+  const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('EGP');
   const [metalId, setMetalId] = useState<MetalPurityId>('GOLD_21K');
   const [quantity, setQuantity] = useState<number>(50);
   const [weightUnit, setWeightUnit] = useState<MetalWeightUnit>('GRAM');
@@ -168,27 +169,24 @@ export const MetalsCalculatorPanel: React.FC<MetalsCalculatorPanelProps> = ({
           </span>
         </div>
 
-        <div className="flex border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden text-xs font-mono">
-          {(['EGP', 'USD', 'SAR', 'AED'] as const).map((cur) => (
-            <button
-              key={cur}
-              type="button"
-              onClick={() => {
-                setDisplayCurrency(cur);
-                if (cur === 'USD') setMakingChargePerGram(4);
-                else if (cur === 'EGP') setMakingChargePerGram(175);
-                else setMakingChargePerGram(15);
-              }}
-              className={`px-3 py-1 font-semibold ${
-                displayCurrency === cur
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {cur}
-            </button>
+        <select
+          aria-label={isAr ? 'اختر عملة المعادن' : 'Select metals currency'}
+          value={displayCurrency}
+          onChange={(e) => {
+            const cur = e.target.value as DisplayCurrency;
+            setDisplayCurrency(cur);
+            if (cur === 'USD' || cur === 'EUR' || cur === 'GBP') setMakingChargePerGram(4);
+            else if (cur === 'EGP') setMakingChargePerGram(175);
+            else setMakingChargePerGram(15);
+          }}
+          className="px-3 py-1.5 rounded-lg border border-amber-500/40 bg-slate-50 dark:bg-[#0F172A] text-xs font-semibold text-slate-900 dark:text-white"
+        >
+          {SUPPORTED_CURRENCIES.map((cur) => (
+            <option key={cur.code} value={cur.code}>
+              {cur.code} · {isAr ? cur.nameAr : cur.name}
+            </option>
           ))}
-        </div>
+        </select>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">

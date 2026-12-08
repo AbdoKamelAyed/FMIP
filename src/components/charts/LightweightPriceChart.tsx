@@ -20,6 +20,7 @@ import type {
   TechnicalIndicatorPoint,
 } from '../../shared/types.ts';
 import { transformToHeikinAshi } from '../../engines/technicalAnalysis.ts';
+import { convertBetweenCurrencies } from '../../utils/formatters.ts';
 
 export type PriceChartStyle =
   | 'CANDLESTICK'
@@ -47,6 +48,7 @@ interface LightweightPriceChartProps {
     levels?: boolean;
     fib?: boolean;
   };
+  nativeCurrency?: string;
   height?: number;
 }
 
@@ -58,6 +60,7 @@ export const LightweightPriceChart: React.FC<LightweightPriceChartProps> = ({
   structure = null,
   chartStyle = 'CANDLESTICK',
   overlays = {},
+  nativeCurrency = 'EGP',
   height = 420,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -78,8 +81,7 @@ export const LightweightPriceChart: React.FC<LightweightPriceChartProps> = ({
 
   const prepared = useMemo(() => {
     if (bars.length === 0) return null;
-    const scaleFactor =
-      currency === 'USD' && usdEgpRate > 0 ? 1 / usdEgpRate : 1;
+    const scaleFactor = convertBetweenCurrencies(1, nativeCurrency, currency, usdEgpRate);
 
     const sourceBars =
       chartStyle === 'HEIKIN_ASHI' ? transformToHeikinAshi(bars) : bars;
