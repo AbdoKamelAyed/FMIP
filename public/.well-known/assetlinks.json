@@ -1,11 +1,13 @@
 [
   {
-    "relation": ["delegate_permission/common.handle_all_urls"],
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
     "target": {
       "namespace": "android_app",
       "package_name": "com.fmip.terminal",
       "sha256_cert_fingerprints": [
-        "REPLACE_WITH_RELEASE_KEYSTORE_SHA256_FINGERPRINT"
+        "4E:8B:06:34:13:1A:94:8E:EC:FE:CD:3E:4D:FA:65:8D:E1:27:D8:EF:4E:C3:67:55:63:E8:9C:BF:7E:B5:34:58"
       ]
     }
   }

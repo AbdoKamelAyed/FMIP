@@ -662,8 +662,10 @@ async function startServer() {
       { rel: 'electron/preload.cjs' },
       { rel: 'electron/electron-builder.json' },
       { rel: 'capacitor.config.ts' },
+      { rel: 'capacitor.config.json' },
       { rel: 'twa-manifest.json' },
       { rel: 'scripts/build-android-apk.sh', mode: 0o755 },
+      { rel: 'scripts/sign_and_align_apk.py', mode: 0o755 },
       { rel: '.github/workflows/release-binaries.yml' },
       { rel: '.github/workflows/ci-deploy.yml' },
       { rel: 'public/icon.svg' },
@@ -684,7 +686,7 @@ async function startServer() {
     }
 
     const readmeGuide = [
-      '# FMIP v2.6.0 — Desktop (.exe) & Android (.apk) Release Kit',
+      '# FMIP v2.6.0 — Desktop (.exe) & Android Release (.apk) Kit',
       '',
       '1. Push this repository to GitHub (e.g. https://github.com/<owner>/<repo>).',
       '2. Tag and push a release:',
@@ -692,7 +694,7 @@ async function startServer() {
       '3. GitHub Actions (.github/workflows/release-binaries.yml) automatically builds:',
       '     - FMIP-Setup-2.6.0.exe (Windows NSIS Installer)',
       '     - FMIP-Portable-2.6.0.exe (Windows Portable)',
-      '     - FMIP-2.6.0-android.apk (Android Capacitor APK)',
+      '     - FMIP-2.6.0-android.apk & FMIP-2.6.0-android-release.apk (Signed Release APK)',
       '     - SHA256SUMS.txt',
       '   and attaches them to GitHub Releases.',
       '4. Connect your <owner>/<repo> in FMIP (/updates or /admin) so users can download .exe & .apk straight from the site.',

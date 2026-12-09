@@ -692,8 +692,8 @@ export const VersionTimelinePage: React.FC = () => {
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                 {isAr
-                  ? 'ملف APK كامل يتضمن واجهة المنصة والتنبيهات ومتابعة الأسواق التسعة والعملات على أندرويد.'
-                  : 'Full Android APK package built with Capacitor + Gradle supporting all 9 markets and currencies.'}
+                  ? 'ملف APK بشاشة كاملة وموقّع (v1+v2) ومحاذى 4-byte لأندرويد 11–15 (بناء 20601). إذا ظهر تعارض فوق نسخة اختبار سابقة، احذف النسخة القديمة مرة واحدة ثم ثبّت هذا الإصدار.'
+                  : 'Fullscreen online APK, signed (v1+v2) & 4-byte aligned (Build 20601) for Android 11–15. If upgrading over an older test APK fails, uninstall the older APK once first.'}
               </p>
             </div>
 

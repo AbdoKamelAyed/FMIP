@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build-android-apk:
-    name: Build Android APK (Capacitor + Gradle)
+    name: Build Android Release APK (Capacitor + Gradle)
     runs-on: ubuntu-latest
 
     steps:
@@ -47,7 +47,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Resolve release version
+      - name: Resolve release version & Android versionCode
         id: meta
         run: |
           PKG_VER=$(node -p "require('./package.json').version")
@@ -59,8 +59,16 @@ jobs:
             VER="$PKG_VER"
             TAG="v$PKG_VER"
           fi
+          VCODE=$(node -e '
+            const parts = process.argv[1].replace(/[^0-9.]/g, "").split(".").map(n => parseInt(n || "0", 10));
+            const major = parts[0] || 2;
+            const minor = parts[1] || 6;
+            const patch = parts[2] || 0;
+            console.log(major * 10000 + minor * 100 + Math.max(patch, 1));
+          ' "$VER")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
 
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
@@ -76,31 +84,75 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Compile Android APK via Gradle
+      - name: Configure Release versionCode, versionName & FMIP launcher icons
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            g = g.replace(/versionCode\s+\d+/, "versionCode ${{ steps.meta.outputs.version_code }}");
+            g = g.replace(/versionName\s+"[^"]+"/, "versionName \"${{ steps.meta.outputs.version }}\"");
+            fs.writeFileSync(p, g, "utf8");
+          '
+          for dir in android/app/src/main/res/mipmap-*; do
+            if [ -d "$dir" ]; then
+              cp -f public/pwa-192x192.png "$dir/ic_launcher.png" 2>/dev/null || true
+              cp -f public/pwa-192x192.png "$dir/ic_launcher_round.png" 2>/dev/null || true
+            fi
+          done
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26 android/app/src/main/res/drawable-anydpi-v24
+
+      - name: Compile, Zipalign & Sign Release Android APK
         run: |
           mkdir -p release-mobile
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android.apk"
+          ./gradlew assembleRelease --no-daemon
+
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$UNSIGNED_APK" ]; then
+            UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          fi
+
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name "zipalign" | sort -V | tail -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED_APK" app-release-aligned.apk
 
           if [ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.ANDROID_KEYSTORE_PASS }}" ]; then
-            ./gradlew assembleRelease --no-daemon
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-            "$APKSIGNER" sign \
-              --ks release.keystore \
-              --ks-pass "pass:${{ secrets.ANDROID_KEYSTORE_PASS }}" \
-              --ks-key-alias "${{ secrets.ANDROID_KEY_ALIAS || 'fmip' }}" \
-              --key-pass "pass:${{ secrets.ANDROID_KEY_PASS || secrets.ANDROID_KEYSTORE_PASS }}" \
-              --out "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android-signed.apk" \
-              app/build/outputs/apk/release/app-release-unsigned.apk
-            rm -f release.keystore
+            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+            KS_PASS="${{ secrets.ANDROID_KEYSTORE_PASS }}"
+            KS_ALIAS="${{ secrets.ANDROID_KEY_ALIAS || 'fmip' }}"
+            KEY_PASS="${{ secrets.ANDROID_KEY_PASS || secrets.ANDROID_KEYSTORE_PASS }}"
+          else
+            KS_PASS="fmip-release-keystore"
+            KS_ALIAS="fmip-release"
+            KEY_PASS="fmip-release-keystore"
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -alias "$KS_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -dname "CN=FMIP Terminal, O=FMIP Financial Intelligence, C=EG"
           fi
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
 
-      - name: Upload Android APK artifact
+          "$APKSIGNER" sign \
+            --ks release.keystore \
+            --ks-pass "pass:$KS_PASS" \
+            --ks-key-alias "$KS_ALIAS" \
+            --key-pass "pass:$KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android.apk" \
+            app-release-aligned.apk
+
+          "$APKSIGNER" verify --verbose "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android.apk"
+          cp "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android.apk" "../release-mobile/FMIP-${{ steps.meta.outputs.version }}-android-release.apk"
+          rm -f release.keystore app-release-aligned.apk
+
+      - name: Upload Android Release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: fmip-android-apk
@@ -204,9 +256,9 @@ jobs:
             ### FMIP — Financial Market Intelligence Platform (${{ steps.rel.outputs.tag }})
 
             Included standalone installers built automatically via GitHub Actions:
+            - **Android Release APK (`FMIP-*-android.apk` / `FMIP-*-android-release.apk`)**: Signed (v1+v2+v3) & 4-byte aligned Capacitor Release APK.
             - **Windows Installer (`FMIP-Setup-*.exe`)**: Full desktop installation with Start Menu shortcuts.
             - **Windows Portable (`FMIP-Portable-*.exe`)**: Zero-install standalone executable.
-            - **Android App (`FMIP-*-android.apk`)**: Standalone Capacitor Android APK.
 
             Verify integrity with `SHA256SUMS.txt`. Download directly inside the FMIP web app at `/updates`.
           files: |

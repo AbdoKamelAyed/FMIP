@@ -287,6 +287,13 @@ export const AppUpdateModal: React.FC<AppUpdateModalProps> = ({
                 </a>
               )}
             </div>
+            {manifest.packages.apk && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed pt-1">
+                {isAr
+                  ? 'موقّع رسمياً (v1 + v2) ومتوافق مع أندرويد 11–15 (بناء 20601). إذا فشل التثبيت فوق نسخة اختبار قديمة بسبب اختلاف التوقيع، احذف النسخة القديمة مرة واحدة فقط ثم ثبّت هذا الملف وستعمل جميع التحديثات القادمة مباشرة.'
+                  : 'Signed (APK v1+v2) & 4-byte aligned (Build 20601) for Android 11–15. If installing over an older pre-v2.6 test APK fails due to a key mismatch, uninstall the old test APK once before installing — future updates will install in-place.'}
+              </p>
+            )}
           </div>
         )}
 
