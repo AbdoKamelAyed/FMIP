@@ -339,10 +339,10 @@ function getInitialDemoNotifications(): AppNotification[] {
     },
     {
       id: 'notif-3',
-      title: 'Platform Version 2.5.0 Released',
-      titleAr: 'إطلاق إصدار المنصة 2.5.0',
-      body: 'AAOIFI Shariah engine, 9-market automated daily reports, and Android Service Worker notifications are ready.',
-      bodyAr: 'محرك التوافق الشرعي أيوفي، التقارير اليومية الآلية للأسواق الـ 9، وإشعارات أندرويد جاهزة الآن.',
+      title: 'Platform Version 2.6.0 Released',
+      titleAr: 'إطلاق إصدار المنصة 2.6.0',
+      body: 'Universal 10-currency engine, fullscreen online APK, downloadable post-close reports, and live notifications active.',
+      bodyAr: 'محرك العملات العشر، تطبيق أندرويد بكامل الشاشة، تقارير الإغلاق القابلة للتنزيل، والإشعارات اللحظية نشطة.',
       category: 'PLATFORM_UPDATE',
       timestamp: new Date(now.getTime() - 60 * 60 * 1000).toISOString(),
       read: true,
@@ -350,3 +350,88 @@ function getInitialDemoNotifications(): AppNotification[] {
     },
   ];
 }
+
+export interface SurgeItemInput {
+  symbol: string;
+  code?: string;
+  name?: string;
+  changePercent: number;
+  close: number;
+  currency?: string;
+}
+
+export function evaluateMarketTickSurges(
+  stocks: SurgeItemInput[],
+  lastNotifiedMap: Map<string, number>,
+  thresholdPct = 3.0,
+  cooldownMs = 60_000,
+): { symbol: string; changePercent: number; isRally: boolean; titleEn: string; titleAr: string; bodyEn: string; bodyAr: string } | null {
+  const now = Date.now();
+  const sorted = [...stocks].sort((a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent));
+
+  for (const item of sorted) {
+    if (Math.abs(item.changePercent) < thresholdPct) continue;
+    const lastTime = lastNotifiedMap.get(item.symbol) ?? 0;
+    if (now - lastTime < cooldownMs) continue;
+
+    const isRally = item.changePercent > 0;
+    const code = item.code || item.symbol;
+    const sign = isRally ? '+' : '';
+    const pctStr = `${sign}${item.changePercent.toFixed(2)}%`;
+
+    const titleEn = isRally ? `🚀 ${code} Price Surge (${pctStr})` : `🔻 ${code} Sharp Pullback (${pctStr})`;
+    const titleAr = isRally ? `🚀 صعود قوي لسهم ${code} (${pctStr})` : `🔻 هبوط حاد لسهم ${code} (${pctStr})`;
+    const bodyEn = `${item.name || code} is trading at ${item.close} ${item.currency || ''} with high intraday momentum.`;
+    const bodyAr = `يتداول ${item.name || code} حالياً عند ${item.close} ${item.currency || ''} وسط زخم تداول ملحوظ.`;
+
+    lastNotifiedMap.set(item.symbol, now);
+    return { symbol: item.symbol, changePercent: item.changePercent, isRally, titleEn, titleAr, bodyEn, bodyAr };
+  }
+  return null;
+}
+
+export async function dispatchClosingReportNotification(
+  region: string,
+  date: string,
+  isAr = false,
+): Promise<void> {
+  const title = isAr
+    ? `📑 تقرير الإغلاق اليومي لسوق ${region} جاهز للتنزيل`
+    : `📑 ${region} Daily Closing Report Ready for Download`;
+  const body = isAr
+    ? `تم إعداد تقرير جلسة ${date} الشامل لكافة الأسهم والمعادن والسيولة وأخبار السوق.`
+    : `Full all-stocks table, spot metals, liquidity flows & news wrap for ${date} are ready.`;
+
+  await pushAppNotificationAndDispatch(
+    {
+      title,
+      titleAr: title,
+      body,
+      bodyAr: body,
+      category: 'MARKET_ALERT',
+      link: '/reports',
+    },
+    { sound: true },
+  );
+}
+
+export async function sendImmediateTestAlert(isAr = false): Promise<boolean> {
+  const title = isAr ? '🔔 تنبيه FMIP: إشعارات النظام نشطة' : '🔔 FMIP Alert: System Notifications Active';
+  const body = isAr
+    ? 'تم التحقق من تشغيل خدمة الإشعارات على جهازك بكفاءة مع التنبيه الصوتي والاهتزاز.'
+    : 'System notifications verified with audio chime and vibration on your device.';
+
+  await pushAppNotificationAndDispatch(
+    {
+      title,
+      titleAr: title,
+      body,
+      bodyAr: body,
+      category: 'PLATFORM_UPDATE',
+      link: '/',
+    },
+    { sound: true },
+  );
+  return true;
+}
+

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -144,6 +144,13 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ipcMain.handle('fmip:clear-cache-and-reload', async () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.webContents.session.clearCache();
+      mainWindow.webContents.reloadIgnoringCache();
+    }
+  });
+
   void createWindow();
 
   app.on('activate', () => {

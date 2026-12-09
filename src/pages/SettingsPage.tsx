@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Code2, Copy, KeyRound, Play, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
+import { ArrowUpCircle, Check, Copy, KeyRound, Play, RefreshCw, ShieldCheck, Terminal } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { apiFetchJson, apiFetchResult } from '../utils/apiClient.ts';
 import { SUPPORTED_CURRENCIES } from '../utils/currencyConverter.ts';
+import { AppUpdateModal } from '../components/common/AppUpdateModal.tsx';
+import { APP_CURRENT_VERSION, detectRuntimePlatform } from '../utils/appUpdater.ts';
 import type { DisplayCurrency } from '../shared/types.ts';
 
 interface EnvKeyDescriptor {
@@ -43,6 +45,9 @@ export const SettingsPage: React.FC = () => {
   const [copiedVar, setCopiedVar] = useState<string | null>(null);
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [checkResults, setCheckResults] = useState<Record<string, ProviderCheckResult>>({});
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const runtimePlatform = detectRuntimePlatform();
 
   // DataCedar MCP Gateway Tester State
   const [mcpToolName, setMcpToolName] = useState<string>('whoami');
@@ -146,6 +151,40 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* App Version & Live In-App Updates (OTA) */}
+      <div className="p-5 border border-sky-500/30 bg-gradient-to-r from-sky-950/60 via-slate-900 to-indigo-950/60 text-white rounded-xl flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ArrowUpCircle className="w-4 h-4 text-sky-400" />
+            <h2 className="text-sm font-bold">
+              {language === 'ar' ? 'إصدار التطبيق والتحديث التلقائي (OTA)' : 'App Version & Live In-App Updates (OTA)'}
+            </h2>
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
+              v{APP_CURRENT_VERSION} · {runtimePlatform}
+            </span>
+            {updateAvailable && (
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                {language === 'ar' ? 'تحديث متاح' : 'UPDATE READY'}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-300">
+            {language === 'ar'
+              ? 'فحص التحديثات المباشرة وتثبيت أحدث نسخة من الواجهة وحزم التشغيل فوراً من داخل التطبيق.'
+              : 'Check live server build manifests and apply OTA frontend & package updates directly inside the app.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setUpdateModalOpen(true)}
+          className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-2 shadow-sm transition active:scale-[0.98]"
+        >
+          <ArrowUpCircle className="w-4 h-4" />
+          <span>{language === 'ar' ? 'فحص وتطبيق التحديثات' : 'Check & Apply Updates'}</span>
+        </button>
+      </div>
+
       {/* Workspace Preferences */}
       <div className="p-5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -563,6 +602,12 @@ export const SettingsPage: React.FC = () => {
           </pre>
         </div>
       </div>
+
+      <AppUpdateModal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        onStatusSynced={setUpdateAvailable}
+      />
     </div>
   );
 };

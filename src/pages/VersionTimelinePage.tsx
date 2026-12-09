@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Archive,
+  ArrowUpCircle,
   Check,
   CheckCircle2,
   Clock,
@@ -20,6 +21,7 @@ import { VERSION_RELEASES } from '../data/versionTimelineData.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { PWAInstallButton } from '../components/common/PWAInstallButton.tsx';
+import { AppUpdateModal } from '../components/common/AppUpdateModal.tsx';
 
 interface ReleaseAssetDto {
   id: number;
@@ -141,6 +143,7 @@ export const VersionTimelinePage: React.FC = () => {
   const [loadingReleases, setLoadingReleases] = useState<boolean>(false);
   const [repoError, setRepoError] = useState<string>('');
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState<boolean>(false);
 
   const loadGithubReleases = useCallback(
     async (explicitRepo?: string, force = false) => {
@@ -365,6 +368,14 @@ export const VersionTimelinePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded shadow flex items-center gap-1.5"
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5" />
+              <span>{isAr ? 'فحص وتحديث التطبيق' : 'Check & Apply In-App Update'}</span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1032,6 +1043,11 @@ export const VersionTimelinePage: React.FC = () => {
           );
         })}
       </div>
+
+      <AppUpdateModal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+      />
     </div>
   );
 };

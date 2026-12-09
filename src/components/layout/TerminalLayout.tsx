@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import {
   Activity,
+  ArrowUpCircle,
   Bell,
   BookOpen,
   Bot,
@@ -10,6 +11,7 @@ import {
   CandlestickChart,
   Clock,
   Coins,
+  Download,
   FileSpreadsheet,
   Filter,
   Globe,
@@ -21,6 +23,7 @@ import {
   Moon,
   Newspaper,
   PieChart,
+  RefreshCw,
   Scale,
   Settings,
   Shield,
@@ -48,6 +51,15 @@ import {
   InteractiveGuiderModal,
 } from '../common/InteractiveGuiderModal.tsx';
 import { AccountProfileModal } from '../common/AccountProfileModal.tsx';
+import { CoolSpinner } from '../common/CoolSpinner.tsx';
+import { PullToRefresh } from '../common/PullToRefresh.tsx';
+import { QuickReportDownloadModal } from '../common/QuickReportDownloadModal.tsx';
+import { AppUpdateModal } from '../common/AppUpdateModal.tsx';
+import {
+  checkForAppUpdates,
+  type AppVersionManifest,
+  type UpdateEvaluationResult,
+} from '../../utils/appUpdater.ts';
 import { SUPPORTED_CURRENCIES } from '../../utils/currencyConverter.ts';
 import { formatRegionalPrice } from '../../utils/formatters.ts';
 import { detectStaticBackend } from '../../utils/apiClient.ts';
@@ -57,6 +69,8 @@ import {
   loadStoredNotifications,
   NOTIFICATION_CHANGED_EVENT,
   pushAppNotificationAndDispatch,
+  evaluateMarketTickSurges,
+  dispatchClosingReportNotification,
 } from '../../utils/notificationService.ts';
 import type { DetectedEvent, DisplayCurrency, LiveTickFrame, MarketRegion } from '../../shared/types.ts';
 
@@ -141,6 +155,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     marketRegion,
     regionSnapshot,
     liveTicks,
+    stocks,
     sidebarOpen,
     liveEvents,
     overview,
@@ -163,6 +178,12 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [notificationCenterOpen, setNotificationCenterOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [quickReportsOpen, setQuickReportsOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateManifest, setUpdateManifest] = useState<AppVersionManifest | null>(null);
+  const [updateEvaluation, setUpdateEvaluation] = useState<UpdateEvaluationResult | null>(null);
+  const [isRefreshingGlobal, setIsRefreshingGlobal] = useState(false);
   const [guiderOpen, setGuiderOpen] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -177,6 +198,31 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     loadStoredNotifications().filter((n) => !n.read).length,
   );
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
+
+  const handleManualRefresh = async () => {
+    setIsRefreshingGlobal(true);
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate([30, 20, 30]);
+      } catch {
+        // ignore
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('fmip:manual-refresh', {
+        detail: { region: marketRegion, timestamp: Date.now() },
+      }),
+    );
+    try {
+      const store = useAppStore.getState();
+      await store.bootstrapMarketData();
+      store.setMarketRegion(marketRegion);
+    } catch {
+      // ignore
+    } finally {
+      setTimeout(() => setIsRefreshingGlobal(false), 650);
+    }
+  };
 
   useEffect(() => {
     if (!siteSettings.guiderEnabled) return;
@@ -201,6 +247,33 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => window.removeEventListener(NOTIFICATION_CHANGED_EVENT, syncUnread);
   }, []);
 
+  // Periodic & startup in-app OTA update check
+  useEffect(() => {
+    let active = true;
+    const runSilentCheck = async () => {
+      try {
+        const res = await checkForAppUpdates({
+          notifyIfAvailable: true,
+          isAr: language === 'ar',
+        });
+        if (!active) return;
+        setUpdateAvailable(res.evaluation.hasUpdate);
+        setUpdateManifest(res.manifest);
+        setUpdateEvaluation(res.evaluation);
+      } catch {
+        // ignore transient offline update checks
+      }
+    };
+    void runSilentCheck();
+    const timer = setInterval(() => {
+      void runSilentCheck();
+    }, 5 * 60 * 1000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [language]);
+
   useEffect(() => {
     const interval = setInterval(() => {
       setNowDate(new Date());
@@ -220,6 +293,44 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
   }, [theme, language]);
+
+  const surgeNotifMapRef = useRef<Map<string, number>>(new Map());
+
+  // Intraday price surge (>3%) notification watcher with cooldown
+  useEffect(() => {
+    if (stocks.length > 0) {
+      const surge = evaluateMarketTickSurges(stocks, surgeNotifMapRef.current, 3.0, 60_000);
+      if (surge) {
+        void pushAppNotificationAndDispatch(
+          {
+            title: language === 'ar' ? surge.titleAr : surge.titleEn,
+            titleAr: surge.titleAr,
+            body: language === 'ar' ? surge.bodyAr : surge.bodyEn,
+            bodyAr: surge.bodyAr,
+            category: 'PRICE_SURGE',
+            link: `/stocks?symbol=${encodeURIComponent(surge.symbol)}`,
+          },
+          { sound: true },
+        );
+      }
+    }
+  }, [stocks, liveTicks, language]);
+
+  // Market closing report notification trigger
+  useEffect(() => {
+    if (!activeSchedule.isOpen) {
+      const today = new Date().toISOString().slice(0, 10);
+      const key = `fmip_closing_notif_${marketRegion}_${today}`;
+      try {
+        if (!localStorage.getItem(key)) {
+          localStorage.setItem(key, '1');
+          void dispatchClosingReportNotification(marketRegion, today, language === 'ar');
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [activeSchedule.isOpen, marketRegion, language]);
 
   // WebSocket 1-second live telemetry & tick subscription (skipped in static hosting mode)
   useEffect(() => {
@@ -605,6 +716,57 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               )}
             </button>
 
+            {/* Cool Spinner Manual Market Data Refresh */}
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={isRefreshingGlobal}
+              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 text-sky-600 dark:text-sky-400 inline-flex items-center gap-1 active:scale-95 transition-all"
+              aria-label={language === 'ar' ? 'تحديث فوري للأسواق' : 'Refresh Market Data'}
+              title={language === 'ar' ? 'تحديث فوري لأسعار الأسهم والمؤشرات' : 'Instant Refresh Live Market Data'}
+            >
+              {isRefreshingGlobal ? (
+                <CoolSpinner size="xs" variant="cyber" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 hover:rotate-180 transition-transform duration-500" />
+              )}
+            </button>
+
+            {/* In-App OTA Updater Trigger */}
+            <button
+              type="button"
+              onClick={() => setUpdateModalOpen(true)}
+              className={`relative p-1 sm:px-2 sm:py-1 border rounded shrink-0 inline-flex items-center gap-1 text-[11px] font-medium transition-all ${
+                updateAvailable
+                  ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              aria-label={language === 'ar' ? 'فحص وتحديث التطبيق من الداخل' : 'Check for App Updates'}
+              title={
+                updateAvailable
+                  ? language === 'ar'
+                    ? 'يوجد تحديث جديد للتطبيق — اضغط للتطبيق فوراً'
+                    : 'App update ready — click to apply inside the app'
+                  : language === 'ar'
+                    ? 'تحديث التطبيق ومزامنة الإصدار الحي'
+                    : 'Check for In-App OTA Updates'
+              }
+            >
+              <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xl:inline">
+                {updateAvailable
+                  ? language === 'ar'
+                    ? 'تحديث متاح'
+                    : 'Update Ready'
+                  : language === 'ar'
+                    ? 'تحديث'
+                    : 'Update'}
+              </span>
+              {updateAvailable && (
+                <span className="absolute -top-1 -end-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0F172A] animate-pulse" />
+              )}
+            </button>
+
             {/* PWA Install Button */}
             <PWAInstallButton compact />
 
@@ -850,6 +1012,16 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
           </div>
 
           <div className="ms-auto shrink-0 flex items-center gap-2.5 ps-2">
+            <button
+              type="button"
+              onClick={() => setQuickReportsOpen(true)}
+              className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold inline-flex items-center gap-1 text-[11px]"
+              title={language === 'ar' ? 'تحميل تقارير الإغلاق الشاملة وملفات Excel و CSV' : 'Download Complete Closing Reports, CSV & Excel Data'}
+            >
+              <Download className="w-3 h-3" />
+              <span>{language === 'ar' ? 'تحميل التقارير' : 'Reports & CSV'}</span>
+            </button>
+            <span className="text-slate-400">·</span>
             <NavLink
               to="/markets"
               className="text-sky-600 dark:text-sky-400 hover:underline font-medium inline-flex items-center gap-1"
@@ -868,8 +1040,10 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
           </div>
         </div>
 
-        {/* Main Viewport */}
-        <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-x-hidden w-full max-w-full">{children}</main>
+        {/* Main Viewport with Smooth Pull-To-Refresh */}
+        <PullToRefresh onRefresh={handleManualRefresh} refreshing={isRefreshingGlobal}>
+          <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-x-hidden w-full max-w-full">{children}</main>
+        </PullToRefresh>
 
         {/* Compliance / Research Non-Advisory Footer */}
         <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
@@ -886,6 +1060,13 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
           onUnreadCountChange={setUnreadCount}
         />
 
+        {/* Quick Report Download Modal */}
+        <QuickReportDownloadModal
+          isOpen={quickReportsOpen}
+          onClose={() => setQuickReportsOpen(false)}
+          defaultRegion={marketRegion}
+        />
+
         {/* User Account & Profile Modal */}
         <AccountProfileModal
           isOpen={profileModalOpen}
@@ -896,6 +1077,15 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         <InteractiveGuiderModal
           isOpen={guiderOpen}
           onClose={handleCloseGuider}
+        />
+
+        {/* In-App OTA Software Updater Modal */}
+        <AppUpdateModal
+          isOpen={updateModalOpen}
+          onClose={() => setUpdateModalOpen(false)}
+          initialManifest={updateManifest}
+          initialEvaluation={updateEvaluation}
+          onStatusSynced={setUpdateAvailable}
         />
       </div>
     </div>

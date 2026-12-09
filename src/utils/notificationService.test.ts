@@ -33,3 +33,24 @@ test('buildNotificationPayload preserves /FMIP/ subpath for GitHub Pages static 
   assert.equal(payload.options.badge, '/FMIP/favicon-32x32.png');
   assert.equal((payload.options.data as { url: string }).url, '/FMIP/news');
 });
+
+test('evaluateMarketTickSurges detects >3% moves and respects cooldown', async () => {
+  const { evaluateMarketTickSurges } = await import('./notificationService.ts');
+  const cooldownMap = new Map<string, number>();
+
+  const stocks = [
+    { symbol: 'COMI.EGX', code: 'COMI', name: 'CIB Egypt', changePercent: 4.25, close: 91.5, currency: 'EGP' },
+    { symbol: 'EAST.EGX', code: 'EAST', name: 'Eastern Co', changePercent: -0.85, close: 32.1, currency: 'EGP' },
+  ];
+
+  const surge = evaluateMarketTickSurges(stocks, cooldownMap, 3.0, 5000);
+  assert.ok(surge);
+  assert.equal(surge?.symbol, 'COMI.EGX');
+  assert.equal(surge?.isRally, true);
+  assert.match(surge?.titleEn || '', /COMI Price Surge \(\+4\.25%\)/);
+
+  // Second immediate run should be null due to cooldown
+  const second = evaluateMarketTickSurges(stocks, cooldownMap, 3.0, 5000);
+  assert.equal(second, null);
+});
+

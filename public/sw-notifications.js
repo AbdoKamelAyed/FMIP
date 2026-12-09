@@ -62,7 +62,12 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('message', (event) => {
   const msg = event.data;
-  if (!msg || msg.type !== 'FMIP_SHOW_NOTIFICATION' || !msg.payload) return;
+  if (!msg) return;
+  if (msg.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+    return;
+  }
+  if (msg.type !== 'FMIP_SHOW_NOTIFICATION' || !msg.payload) return;
   const p = msg.payload;
   const scope = (self.registration && self.registration.scope) || '/';
   event.waitUntil(

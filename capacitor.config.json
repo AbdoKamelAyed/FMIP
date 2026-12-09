@@ -1,0 +1,30 @@
+{
+  "appId": "com.fmip.terminal",
+  "appName": "FMIP Terminal",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://ais-pre-itmipvn76d4fgbdolivpnb-235791405454.europe-west2.run.app",
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0B1120"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK",
+      "backgroundColor": "#0B1120"
+    },
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#0B1120",
+      "showSpinner": true,
+      "spinnerColor": "#38BDF8",
+      "splashFullScreen": true,
+      "splashImmersive": true
+    }
+  }
+}

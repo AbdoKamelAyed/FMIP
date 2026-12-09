@@ -84,6 +84,12 @@ async function startServer() {
     siteMode: 'LIVE' as 'LIVE' | 'MAINTENANCE',
     cacheTtlSeconds: 30,
     githubRepo: parseGithubRepoSlug(process.env.GITHUB_REPO ?? '') ?? '',
+    appVersion: '2.6.0',
+    otaBuildRevision: 1,
+    releaseNotesEn:
+      'Fullscreen online APK, primary FMIP favicon, live push/surge notifications, downloadable closing reports, pull-to-refresh cyber spinner & in-app updater.',
+    releaseNotesAr:
+      'تطبيق أندرويد متصل بالإنترنت بكامل الشاشة، الأيقونة الرئيسية، إشعارات لحظية، تقارير قابلة للتنزيل، سحب للتحديث، وتحديث فوري من داخل التطبيق.',
   };
   app.use('/api', (_req, _res, next) => {
     serverTelemetry.apiRequestsCount += 1;
@@ -732,6 +738,101 @@ async function startServer() {
     res.setHeader('Content-Type', getReleaseMimeType(requested));
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.download(resolved, requested);
+  });
+
+  const computeServerBuildId = (): string => {
+    const hash = crypto.createHash('sha256');
+    hash.update(serverTelemetry.appVersion);
+    hash.update(String(serverTelemetry.otaBuildRevision));
+    const distHtml = path.resolve(process.cwd(), 'dist', 'index.html');
+    const pubIcon = path.resolve(process.cwd(), 'public', 'icon.svg');
+    if (fs.existsSync(distHtml)) {
+      const stat = fs.statSync(distHtml);
+      hash.update(`${stat.size}:${Math.floor(stat.mtimeMs)}`);
+    }
+    if (fs.existsSync(pubIcon)) {
+      const stat = fs.statSync(pubIcon);
+      hash.update(`icon:${stat.size}:${Math.floor(stat.mtimeMs)}`);
+    }
+    return hash.digest('hex').slice(0, 12);
+  };
+
+  // In-App Update Manifest Endpoint (Web OTA, Online Android APK & Electron Desktop)
+  app.get('/api/app/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    const releasesDir = path.resolve(process.cwd(), 'releases');
+    const localManifest = scanLocalReleasesDirectory(releasesDir, serverTelemetry.appVersion);
+    res.json({
+      version: serverTelemetry.appVersion,
+      buildId: computeServerBuildId(),
+      releasedAt: new Date(serverTelemetry.startedAtMs).toISOString(),
+      channel: 'production',
+      otaWebUpdateAvailable: true,
+      releaseNotesEn: serverTelemetry.releaseNotesEn,
+      releaseNotesAr: serverTelemetry.releaseNotesAr,
+      highlightsEn: [
+        'Fullscreen online Capacitor Android APK connected to live server & WebSocket feeds',
+        'Real-time price surge (>3%) and post-market closing report notifications',
+        'Downloadable English & Arabic HTML/PDF closing reports + full equities & sectors CSV',
+        'Pull-to-refresh gesture & top-bar refresh radar with CoolSpinner',
+        'One-click in-app OTA web & native release updater',
+      ],
+      highlightsAr: [
+        'تطبيق أندرويد APK متصل بالإنترنت بكامل الشاشة مع بث الأسعار الحي',
+        'إشعارات فورية للقفزات السعرية (>3%) وجاهزية تقارير الإغلاق',
+        'تقارير إغلاق عربية وإنجليزية قابلة للتنزيل مع ملفات CSV للأسهم والقطاعات',
+        'سحب الشاشة للتحديث وزر تحديث سريع بمؤشر دوار متطور',
+        'نظام تحديث مباشر للتطبيق من داخل الواجهة مع التحقق من البصمة الرقمية',
+      ],
+      packages: {
+        apk: localManifest.featured.apk
+          ? {
+              fileName: localManifest.featured.apk.fileName,
+              downloadUrl: localManifest.featured.apk.downloadUrl,
+              sizeLabel: localManifest.featured.apk.sizeLabel,
+              sha256: localManifest.featured.apk.sha256,
+            }
+          : null,
+        exePortable: localManifest.featured.exePortable
+          ? {
+              fileName: localManifest.featured.exePortable.fileName,
+              downloadUrl: localManifest.featured.exePortable.downloadUrl,
+              sizeLabel: localManifest.featured.exePortable.sizeLabel,
+              sha256: localManifest.featured.exePortable.sha256,
+            }
+          : null,
+        exeInstaller: localManifest.featured.exeInstaller
+          ? {
+              fileName: localManifest.featured.exeInstaller.fileName,
+              downloadUrl: localManifest.featured.exeInstaller.downloadUrl,
+              sizeLabel: localManifest.featured.exeInstaller.sizeLabel,
+              sha256: localManifest.featured.exeInstaller.sha256,
+            }
+          : null,
+      },
+      githubRepo: serverTelemetry.githubRepo || null,
+    });
+  });
+
+  // Admin OTA Version & Release Publisher (triggers client update prompts)
+  app.post('/api/admin/publish-update', requireAdminToken, (req, res) => {
+    const rawVer = typeof req.body?.version === 'string' ? req.body.version.trim().replace(/^v/i, '') : '';
+    if (rawVer && /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?$/.test(rawVer)) {
+      serverTelemetry.appVersion = rawVer;
+    }
+    if (typeof req.body?.releaseNotesEn === 'string' && req.body.releaseNotesEn.trim()) {
+      serverTelemetry.releaseNotesEn = req.body.releaseNotesEn.trim().slice(0, 500);
+    }
+    if (typeof req.body?.releaseNotesAr === 'string' && req.body.releaseNotesAr.trim()) {
+      serverTelemetry.releaseNotesAr = req.body.releaseNotesAr.trim().slice(0, 500);
+    }
+    serverTelemetry.otaBuildRevision += 1;
+    res.json({
+      ok: true,
+      version: serverTelemetry.appVersion,
+      buildId: computeServerBuildId(),
+      otaBuildRevision: serverTelemetry.otaBuildRevision,
+    });
   });
 
   // API Health & Provider Registry
