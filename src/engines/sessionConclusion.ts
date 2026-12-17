@@ -135,6 +135,7 @@ export function buildDailyConclusionSummary(params: {
   const sortedSectors = [...sectors].sort((a, b) => b.weightedChange1dPct - a.weightedChange1dPct);
   const topSector = sortedSectors[0];
   const laggingSector = sortedSectors[sortedSectors.length - 1];
+  const topActive = [...stocks].sort((a, b) => b.dollarVolume - a.dollarVolume)[0];
 
   let regime: DailyConclusionSummary['regime'] = 'CONSOLIDATION';
   let regimeLabelEn = 'Balanced Consolidation';
@@ -157,7 +158,7 @@ export function buildDailyConclusionSummary(params: {
     egx0Feed?.breadth.totalTurnoverEGPText ||
     `${(totalTurnoverEGP / 1e9).toFixed(2)}B EGP`;
 
-  const topActive = [...stocks].sort((a, b) => b.dollarVolume - a.dollarVolume)[0];
+  const gold24k = egx0Feed?.fxAndGold.gold24kEgp ?? null;
   const gold21k = egx0Feed?.fxAndGold.gold21kEgp ?? null;
 
   const egx30Str = egx30Close !== null ? egx30Close.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
@@ -166,11 +167,22 @@ export function buildDailyConclusionSummary(params: {
   const headlineEn = `EGX30 settled at ${egx30Str} (${signedIdx}) under ${regimeLabelEn.toLowerCase()} with ${breadthRatioPct}% positive market breadth and ${turnoverText} total turnover.`;
   const headlineAr = `أغلق مؤشر EGX30 عند ${egx30Str} (${signedIdx}) ضمن حالة ${regimeLabelAr}، مع نسبة صعود ${breadthRatioPct}% وقيمة تداول إجمالية ${turnoverText}.`;
 
+  const goldNoteEn = gold24k
+    ? `, Gold 24K (Primary) at ${gold24k.toLocaleString('en-US')} EGP/g${gold21k ? ` (21K: ${gold21k.toLocaleString('en-US')})` : ''}`
+    : gold21k
+      ? `, Gold 21K at ${gold21k.toLocaleString('en-US')} EGP/g`
+      : '';
+  const goldNoteAr = gold24k
+    ? `، وعيار 24 الرئيسي عند ${gold24k.toLocaleString('en-US')} ج.م${gold21k ? ` (عيار 21: ${gold21k.toLocaleString('en-US')})` : ''}`
+    : gold21k
+      ? `، وعيار 21 عند ${gold21k.toLocaleString('en-US')} ج.م`
+      : '';
+
   const conclusionPointsEn = [
     `Breadth & Participation: ${advancers} advancing vs ${decliners} declining equities (${breadthRatioPct}% positive ratio)${egx0Feed ? `; ${egx0Feed.breadth.pctAbove50d}% above 50D SMA and ${egx0Feed.breadth.pctAbove200d}% above 200D SMA.` : '.'}`,
     `Sector Rotation: ${topSector?.sector ?? '—'} led (${(topSector?.weightedChange1dPct ?? 0) >= 0 ? '+' : ''}${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%), whereas ${laggingSector?.sector ?? '—'} lagged (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
     `Liquidity Leader: ${topActive ? `${topActive.code} (${topActive.name}) recorded highest turnover at ${(topActive.dollarVolume / 1e6).toFixed(1)}M EGP.` : `Session turnover totaled ${turnoverText}.`}`,
-    `Macro & FX Anchor: USD/EGP spot at ${usdEgp.toFixed(2)} EGP${gold21k ? `, Gold 21K at ${gold21k.toLocaleString('en-US')} EGP/g` : ''}.`,
+    `Macro & FX Anchor: USD/EGP spot at ${usdEgp.toFixed(2)} EGP${goldNoteEn}.`,
   ];
 
   const topSectorAr = translateSectorAr(topSector?.sector ?? '—');
@@ -179,7 +191,7 @@ export function buildDailyConclusionSummary(params: {
     `اتساع السوق والمشاركة: ${advancers} سهماً صاعداً مقابل ${decliners} سهماً هابطاً (نسبة الصعود ${breadthRatioPct}%)${egx0Feed ? `؛ ${egx0Feed.breadth.pctAbove50d}% فوق متوسط 50 يوماً و${egx0Feed.breadth.pctAbove200d}% فوق متوسط 200 يوم.` : '.'}`,
     `تدوير القطاعات: تصدر قطاع ${topSectorAr} (${(topSector?.weightedChange1dPct ?? 0).toFixed(2)}%)، فيما جاء قطاع ${laggingSectorAr} في المؤخرة (${(laggingSector?.weightedChange1dPct ?? 0).toFixed(2)}%).`,
     `قيادة السيولة: ${topActive ? `تصدر سهم ${topActive.code} قيم التداول بنحو ${(topActive.dollarVolume / 1e6).toFixed(1)} مليون جنيه.` : `بلغت إجمالي التداولات ${turnoverText}.`}`,
-    `مؤشرات الاقتصاد والذهب: سعر صرف الدولار ${usdEgp.toFixed(2)} جنيه${gold21k ? `، وعيار 21 عند ${gold21k.toLocaleString('en-US')} ج.م` : ''}.`,
+    `مؤشرات الاقتصاد والذهب: سعر صرف الدولار ${usdEgp.toFixed(2)} جنيه${goldNoteAr}.`,
   ];
 
   return {

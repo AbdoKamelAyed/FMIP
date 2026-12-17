@@ -182,6 +182,17 @@ export interface ProviderStatus {
   lastError: string | null;
 }
 
+export interface CbePolicyRateInfo {
+  depositRatePct: number;
+  lendingRatePct: number;
+  interbankRatePct?: number | null;
+  spreadPct: number;
+  previousDepositRatePct?: number | null;
+  decisionDate: string;
+  nextMeetingDate?: string | null;
+  source: string;
+}
+
 export interface MarketOverviewPayload {
   asOfDate: string;
   usdEgpRate: number;
@@ -192,7 +203,12 @@ export interface MarketOverviewPayload {
   totalTurnoverEGP: number;
   egx30Latest: NormalizedBar | null;
   egx30Prev: NormalizedBar | null;
+  egx70Latest?: NormalizedBar | null;
+  egx70Prev?: NormalizedBar | null;
+  egx100Latest?: NormalizedBar | null;
+  egx100Prev?: NormalizedBar | null;
   shariahLatest: NormalizedBar | null;
+  cbePolicy?: CbePolicyRateInfo | null;
   topGainers: StockSnapshot[];
   topLosers: StockSnapshot[];
   mostActiveTurnover: StockSnapshot[];
@@ -526,6 +542,9 @@ export interface LiveSessionPayload {
   feedSource: string;
   fetchedAt: string;
   egx30Quote: TradingViewSessionRow | null;
+  egx70Quote?: TradingViewSessionRow | null;
+  egx100Quote?: TradingViewSessionRow | null;
+  tamayuzQuote?: TradingViewSessionRow | null;
   totalInstruments: number;
   rows: TradingViewSessionRow[];
   statusMessage?: string;
@@ -808,6 +827,9 @@ export interface LiveTickFrame {
   fx: {
     usdEgp: number;
     eurEgp: number;
+    gbpEgp?: number;
+    sarEgp?: number;
+    aedEgp?: number;
     sarUsd: number;
     aedUsd: number;
     cnyUsd: number;

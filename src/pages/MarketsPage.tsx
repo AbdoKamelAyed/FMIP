@@ -308,8 +308,8 @@ export const MarketsPage: React.FC = () => {
     });
   }, [marketStocks, marketRegion, regionProfile]);
 
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
-  const activeIdxTick = liveTicks?.indices?.[regionProfile.mainIndexSymbol];
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.09;
+  const activeIdxTick = liveTicks?.indices?.[regionProfile.mainIndexSymbol] ?? liveTicks?.indices?.[marketRegion];
   const egx30ChangePct =
     overview?.egx30Latest && overview?.egx30Prev && overview.egx30Prev.close > 0
       ? ((overview.egx30Latest.close - overview.egx30Prev.close) / overview.egx30Prev.close) * 100
@@ -317,13 +317,37 @@ export const MarketsPage: React.FC = () => {
   const liveIndexClose =
     activeIdxTick?.price ??
     (marketRegion === 'EGX'
-      ? overview?.egx30Latest?.close ?? sessionData?.egx30Quote?.close ?? regionProfile.mainIndexClose
+      ? sessionData?.egx30Quote?.close ?? overview?.egx30Latest?.close ?? regionProfile.mainIndexClose
       : regionSnapshot?.mainIndexClose ?? regionProfile.mainIndexClose);
   const liveIndexPct =
     activeIdxTick?.changePct ??
     (marketRegion === 'EGX'
       ? sessionData?.egx30Quote?.changePercent ?? egx30ChangePct
       : regionSnapshot?.mainIndexChangePct ?? regionProfile.mainIndexChangePct);
+
+  const calcIdxChg = (latest?: number | null, prev?: number | null): number | null =>
+    latest && prev && prev > 0 ? Number((((latest - prev) / prev) * 100).toFixed(2)) : null;
+
+  const egx70Close =
+    liveTicks?.indices?.EGX70?.price ??
+    sessionData?.egx70Quote?.close ??
+    overview?.egx70Latest?.close ??
+    15979.8;
+  const egx70Pct =
+    liveTicks?.indices?.EGX70?.changePct ??
+    sessionData?.egx70Quote?.changePercent ??
+    calcIdxChg(overview?.egx70Latest?.close, overview?.egx70Prev?.close) ??
+    0;
+  const egx100Close =
+    liveTicks?.indices?.EGX100?.price ??
+    sessionData?.egx100Quote?.close ??
+    overview?.egx100Latest?.close ??
+    21485.2;
+  const egx100Pct =
+    liveTicks?.indices?.EGX100?.changePct ??
+    sessionData?.egx100Quote?.changePercent ??
+    calcIdxChg(overview?.egx100Latest?.close, overview?.egx100Prev?.close) ??
+    0;
 
   const conclusion = marketRegion === 'EGX' ? sessionReport?.conclusion : null;
   const dailyReports = marketRegion === 'EGX' ? sessionReport?.sessionReports ?? [] : [];
@@ -458,6 +482,22 @@ export const MarketsPage: React.FC = () => {
                 {formatSignedPct(liveIndexPct)}
               </span>
             </div>
+            {marketRegion === 'EGX' && (
+              <div className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                <span>
+                  EGX70: {egx70Close.toLocaleString('en-US', { maximumFractionDigits: 1 })}{' '}
+                  <span className={egx70Pct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
+                    ({formatSignedPct(egx70Pct)})
+                  </span>
+                </span>
+                <span>
+                  EGX100: {egx100Close.toLocaleString('en-US', { maximumFractionDigits: 1 })}{' '}
+                  <span className={egx100Pct >= 0 ? 'text-emerald-500' : 'text-rose-500'}>
+                    ({formatSignedPct(egx100Pct)})
+                  </span>
+                </span>
+              </div>
+            )}
             <div className="mt-1 font-mono text-[11px] text-slate-400">
               {marketStocks.length.toLocaleString()} loaded
               {regionSnapshot?.totalListedCount && regionSnapshot.totalListedCount > marketStocks.length

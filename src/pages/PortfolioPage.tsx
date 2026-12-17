@@ -12,13 +12,14 @@ import { formatPrice, formatSignedPct } from '../utils/formatters.ts';
 import { normalizeDisplayCurrency } from '../utils/currencyConverter.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
+import { DataOriginNotice, DirectionalValue } from '../components/common/WorkstationPrimitives.tsx';
 import type { NormalizedBar } from '../shared/types.ts';
 
 export const PortfolioPage: React.FC = () => {
-  const { stocks, overview, marketRegion, selectedSymbol, currency } = useAppStore();
+  const { stocks, overview, liveTicks, marketRegion, selectedSymbol, currency } = useAppStore();
   const { portfolios, transactions, addTransaction, deleteTransaction, savePortfolio, user } =
     useFirebase();
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const benchSym = regionProfile.mainIndexSymbol;
 
@@ -158,9 +159,17 @@ export const PortfolioPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <DataOriginNotice
+        mode="USER_LEDGER"
+        titleEn="User Portfolio Ledger & Research Model"
+        titleAr="سجل المحفظة اليدوي والمحفظة البحثية"
+        detailEn="Holdings, cost basis, and P&L metrics reflect recorded ledger transactions and live/delayed market quotes; no live brokerage custody account is connected."
+        detailAr="يتم احتساب المراكز وتكلفة الحيازة والأرباح من المعاملات المسجلة وأسعار السوق؛ لا يوجد ربط مباشر بحساب تداول أو أمين حفظ."
+      />
+
       {/* Portfolio Selector & Create */}
-      <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-wrap items-center justify-between gap-3">
+      <div className="p-4 fmip-panel flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           {portfolios.map((pf) => (
             <button
@@ -199,10 +208,10 @@ export const PortfolioPage: React.FC = () => {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">Total Portfolio Value</div>
-          <div className="mt-1 text-2xl font-mono font-semibold tabular-nums">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="p-4 fmip-panel">
+          <div className="text-[11px] font-mono uppercase text-slate-400">Total Portfolio Value</div>
+          <div className="mt-1 text-xl font-mono font-semibold tabular-nums">
             {formatPrice(analytics.totalPortfolioValue, currency, usdEgp)} {currency}
           </div>
           <div className="text-[11px] font-mono text-slate-400 mt-1">
@@ -211,23 +220,22 @@ export const PortfolioPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">Unrealized P&amp;L</div>
-          <div
-            className={`mt-1 text-2xl font-mono font-semibold tabular-nums ${
-              analytics.totalUnrealizedPnl >= 0 ? 'text-emerald-500' : 'text-rose-500'
-            }`}
-          >
-            {formatPrice(analytics.totalUnrealizedPnl, currency, usdEgp)} {currency}
+        <div className="p-4 fmip-panel">
+          <div className="text-[11px] font-mono uppercase text-slate-400">Unrealized P&amp;L</div>
+          <div className="mt-1 text-xl font-mono font-semibold">
+            <DirectionalValue
+              value={analytics.totalUnrealizedPnl}
+              formatted={`${formatPrice(analytics.totalUnrealizedPnl, currency, usdEgp)} ${currency}`}
+            />
           </div>
           <div className="text-[11px] font-mono text-slate-400 mt-1">
             Cost Basis: {formatPrice(analytics.totalCostBasis, currency, usdEgp)}
           </div>
         </div>
 
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">Realized P&amp;L &amp; Dividends</div>
-          <div className="mt-1 text-2xl font-mono font-semibold tabular-nums text-sky-500">
+        <div className="p-4 fmip-panel">
+          <div className="text-[11px] font-mono uppercase text-slate-400">Realized P&amp;L &amp; Dividends</div>
+          <div className="mt-1 text-xl font-mono font-semibold tabular-nums text-sky-500">
             {formatPrice(
               analytics.totalRealizedPnl + analytics.totalDividends,
               currency,
@@ -240,9 +248,9 @@ export const PortfolioPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
-          <div className="text-[11px] uppercase text-slate-400">Portfolio Beta / Sharpe</div>
-          <div className="mt-1 text-2xl font-mono font-semibold tabular-nums">
+        <div className="p-4 fmip-panel">
+          <div className="text-[11px] font-mono uppercase text-slate-400">Portfolio Beta / Sharpe</div>
+          <div className="mt-1 text-xl font-mono font-semibold tabular-nums">
             {analytics.portfolioBeta.toFixed(2)} / {analytics.sharpeRatio.toFixed(2)}
           </div>
           <div className="text-[11px] font-mono text-slate-400 mt-1">
@@ -296,12 +304,8 @@ export const PortfolioPage: React.FC = () => {
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
                       {formatPrice(h.marketValue, currency, usdEgp)}
                     </td>
-                    <td
-                      className={`px-3 py-2 text-end font-mono tabular-nums ${
-                        h.unrealizedPnlPct >= 0 ? 'text-emerald-500' : 'text-rose-500'
-                      }`}
-                    >
-                      {formatSignedPct(h.unrealizedPnlPct)}
+                    <td className="px-3 py-2 text-end">
+                      <DirectionalValue value={h.unrealizedPnlPct} formatted={formatSignedPct(h.unrealizedPnlPct)} />
                     </td>
                     <td className="px-3 py-2 text-end font-mono tabular-nums">
                       {h.weightPct.toFixed(1)}%

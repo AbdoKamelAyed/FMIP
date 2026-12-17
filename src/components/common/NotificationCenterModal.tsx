@@ -10,7 +10,6 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
-  Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -21,7 +20,6 @@ import {
   loadStoredNotifications,
   NOTIFICATION_CHANGED_EVENT,
   NotificationPrefs,
-  playNotificationSound,
   pushAppNotificationAndDispatch,
   requestDesktopNotificationPermission,
   saveNotificationPrefs,
@@ -76,12 +74,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      refreshState();
-      void getActiveNotificationServiceWorker().then((reg) => {
-        setSwReady(Boolean(reg));
-      });
-    }
+    if (!isOpen) return;
+    refreshState();
+    void getActiveNotificationServiceWorker().then((reg) => {
+      setSwReady(Boolean(reg));
+    });
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -133,16 +135,16 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
 
     await pushAppNotificationAndDispatch(
       {
-        title: isAr ? '🔔 تنبيه تجريبي: إشعار FMIP نشط' : '🔔 Test Alert: FMIP Notification Active',
-        titleAr: '🔔 تنبيه تجريبي: إشعار FMIP نشط',
+        title: isAr ? 'تنبيه تجريبي: إشعار FMIP نشط (صامت)' : 'Test Alert: FMIP Silent Notification Active',
+        titleAr: 'تنبيه تجريبي: إشعار FMIP نشط (صامت)',
         body: isAr
-          ? 'تم إرسال الإشعار عبر Service Worker بنجاح مع دعم الاهتزاز ونغمة التنبيه على أندرويد.'
-          : 'Dispatched via Service Worker with vibration and audio chime for Android & desktop.',
-        bodyAr: 'تم إرسال الإشعار عبر Service Worker بنجاح مع دعم الاهتزاز ونغمة التنبيه على أندرويد.',
+          ? 'تم إرسال الإشعار عبر Service Worker بنجاح في الوضع الصامت.'
+          : 'Dispatched cleanly via Service Worker in silent mode.',
+        bodyAr: 'تم إرسال الإشعار عبر Service Worker بنجاح في الوضع الصامت.',
         category: 'MARKET_ALERT',
         link: '/',
       },
-      { sound: prefs.soundEnabled },
+      { sound: false },
     );
 
     showToast(
@@ -255,10 +257,10 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-      <div className="relative w-full max-w-lg bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-slate-800 dark:text-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75">
+      <div className="relative w-full max-w-lg bg-[var(--surface-panel)] border border-[var(--border-hairline)] rounded-md shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-slate-800 dark:text-slate-100">
         {/* Header */}
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-b border-[var(--border-hairline)] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-lg bg-sky-500/15 text-sky-400">
               <Bell className="w-5 h-5" />
@@ -324,24 +326,18 @@ export const NotificationCenterModal: React.FC<NotificationCenterProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => updatePrefs({ soundEnabled: !prefs.soundEnabled })}
-                className={`p-1.5 rounded border text-[11px] flex items-center gap-1 ${
-                  prefs.soundEnabled
-                    ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
-                    : 'border-slate-300 dark:border-slate-700 text-slate-400'
-                }`}
-                title={prefs.soundEnabled ? 'Audio chime enabled' : 'Audio chime muted'}
+              <span
+                className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[11px] flex items-center gap-1"
+                title={isAr ? 'الصوت مكتوم نهائياً بناءً على إعدادات محطة العمل' : 'Notification sound cancelled platform-wide'}
               >
-                {prefs.soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                <span className="text-[10px]">{isAr ? 'نغمة' : 'Chime'}</span>
-              </button>
+                <VolumeX className="w-3.5 h-3.5" />
+                <span className="text-[10px] font-mono">{isAr ? 'صامت' : 'Muted'}</span>
+              </span>
 
               <button
                 type="button"
                 onClick={() => void handleSendTestNotification()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded shadow-sm transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded transition"
               >
                 <Send className="w-3 h-3" />
                 <span>{isAr ? 'اختبار إشعار' : 'Test Alert'}</span>

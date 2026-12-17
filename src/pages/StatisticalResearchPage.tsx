@@ -19,6 +19,10 @@ import {
   detectOutliers,
 } from '../engines/statisticalAnalysis.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import {
+  MethodologyDisclosure,
+  ResearchWorkflowBar,
+} from '../components/common/WorkstationPrimitives.tsx';
 import { apiFetchJson } from '../utils/apiClient.ts';
 import type { NormalizedBar } from '../shared/types.ts';
 
@@ -203,8 +207,21 @@ export const StatisticalResearchPage: React.FC = () => {
   }, [returns, egxBars]);
 
   return (
-    <div className="space-y-6">
-      <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-4">
+      <ResearchWorkflowBar activeStep="analyze" />
+
+      <MethodologyDisclosure
+        title="Quantitative & Econometric Diagnostics"
+        titleAr="الاختبارات القياسية والإحصائية"
+        methodology="Log-returns r_t = ln(P_t / P_{t-1}), sample moments, ADF-style stationarity t-stat, OLS CAPM beta, ACF/PACF lags 1–12, Pearson correlation matrix, and 4-centroid K-Means."
+        methodologyAr="العوائد اللوغاريتمية، العزوم الإحصائية، اختبار السكون، انحدار بيتا OLS، دوال الارتباط الذاتي، مصفوفة بيرسون، وتجميع K-Means."
+        assumptions="Evaluated over trailing 360 bars; stationary return assumptions do not guarantee regime stability."
+        assumptionsAr="محسوبة على آخر ٣٦٠ شمعة متاحة؛ افتراض السكون الإحصائي لا يضمن ثبات النظام السوقي."
+        period="Trailing 360 Bars"
+        source={`${targetSym} · FMIP Statistical Engine`}
+      />
+
+      <div className="fmip-panel p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CompanyLogo
             code={targetSym.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
@@ -215,10 +232,10 @@ export const StatisticalResearchPage: React.FC = () => {
           />
           <div>
             <h2 className="text-sm font-semibold">
-              Quantitative & Statistical Intelligence Lab — {targetSym}
+              Quantitative &amp; Statistical Intelligence Lab — {targetSym}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              OLS Regression, Stationarity ADF, ACF/PACF, Normality Q-Q, Correlation Matrix & K-Means Clustering
+              OLS Regression, Stationarity ADF, ACF/PACF, Normality Q-Q, Correlation Matrix &amp; K-Means Clustering
             </p>
           </div>
         </div>
@@ -238,7 +255,7 @@ export const StatisticalResearchPage: React.FC = () => {
               className={`px-2.5 py-1.5 text-xs font-mono rounded border ${
                 targetSym === s
                   ? 'bg-sky-600 text-white border-sky-600'
-                  : 'border-slate-200 dark:border-slate-700'
+                  : 'border-[var(--border-hairline)] hover:bg-[var(--surface-hover)]'
               }`}
             >
               {s}
@@ -249,7 +266,7 @@ export const StatisticalResearchPage: React.FC = () => {
 
       {/* Descriptive Summary + Stationarity + OLS Beta */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-2">
+        <div className="fmip-panel p-4 space-y-2">
           <div className="font-semibold">Return Distribution Moments ({targetSym})</div>
           <div className="grid grid-cols-2 gap-1.5 font-mono tabular-nums">
             <div>Count: {stats.count}</div>
@@ -263,7 +280,7 @@ export const StatisticalResearchPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-2">
+        <div className="fmip-panel p-4 space-y-2">
           <div className="font-semibold">Unit-Root Stationarity Diagnostic</div>
           <div className="font-mono">
             Price Level t-stat: {stationarityPrice.tStat.toFixed(2)} (
@@ -278,7 +295,7 @@ export const StatisticalResearchPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] space-y-2">
+        <div className="fmip-panel p-4 space-y-2">
           <div className="font-semibold">CAPM OLS Regression ({targetSym} vs {benchSym})</div>
           <div className="font-mono tabular-nums">
             Beta (Slope): {betaReg.slope.toFixed(3)} · R²: {betaReg.rSquared.toFixed(3)}

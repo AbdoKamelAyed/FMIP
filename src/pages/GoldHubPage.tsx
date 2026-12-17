@@ -18,34 +18,35 @@ import { convertBetweenCurrencies, formatPrice, formatSignedPct } from '../utils
 import { SUPPORTED_CURRENCIES } from '../utils/currencyConverter.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
 
+import { computeGoldKaratsFromSpot, DEFAULT_SPOT_GOLD_USD, DEFAULT_USD_EGP, TROY_OZ_GRAMS } from '../engines/goldPricing.ts';
+
 type CommodityCategoryFilter = 'ALL' | 'PRECIOUS_METALS' | 'ENERGY_OILS' | 'LOCAL_BULLION';
 type CandlestickTimeframe = '1D' | '1W' | '1M';
 
-const TROY_OZ_GRAMS = 31.1034768;
-
-// Map local bullion asset IDs to live spot futures ticker & physical gram scale factor
+// Map local bullion asset IDs to live spot futures ticker & exact physical gram conversion factor
 const ASSET_TO_YAHOO: Record<string, { ticker: string; gramMultiplier?: number }> = {
+  'gold-24k-eg': { ticker: 'GC=F', gramMultiplier: 1 / TROY_OZ_GRAMS },
   'gold-spot': { ticker: 'GC=F' },
+  'gold-21k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (21 / 24) },
+  'gold-18k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (18 / 24) },
+  'gold-pound-eg': { ticker: 'GC=F', gramMultiplier: (8 / TROY_OZ_GRAMS) * (21 / 24) },
   'silver-spot': { ticker: 'SI=F' },
+  'silver-925-eg': { ticker: 'SI=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * 0.925 },
   'platinum-spot': { ticker: 'PL=F' },
   'palladium-spot': { ticker: 'PA=F' },
   'copper-spot': { ticker: 'HG=F' },
   'brent-oil': { ticker: 'BZ=F' },
   'wti-oil': { ticker: 'CL=F' },
   'nat-gas': { ticker: 'NG=F' },
-  'gold-24k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * 1.012 },
-  'gold-21k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (21 / 24) * 1.012 },
-  'gold-18k-eg': { ticker: 'GC=F', gramMultiplier: (1 / TROY_OZ_GRAMS) * (18 / 24) * 1.012 },
-  'gold-pound-eg': { ticker: 'GC=F', gramMultiplier: (8 / TROY_OZ_GRAMS) * (21 / 24) * 1.012 },
 };
 
 export const GoldHubPage: React.FC = () => {
   const { overview, liveTicks, language, currency, setCurrency } = useAppStore();
   const [fetchedCommodities, setFetchedCommodities] = useState<CommodityAsset[]>(COMMODITIES_DATA);
-  const [liveUsdEgp, setLiveUsdEgp] = useState<number>(overview?.usdEgpRate ?? 54.07);
+  const [liveUsdEgp, setLiveUsdEgp] = useState<number>(overview?.usdEgpRate ?? DEFAULT_USD_EGP);
 
   const [activeCategory, setActiveCategory] = useState<CommodityCategoryFilter>('ALL');
-  const [selectedAssetId, setSelectedAssetId] = useState<string>('gold-spot');
+  const [selectedAssetId, setSelectedAssetId] = useState<string>('gold-24k-eg');
   const hubCurrency: DisplayCurrency = currency;
   const setHubCurrency = (cur: DisplayCurrency) => setCurrency(cur);
   const [candlestickTf, setCandlestickTf] = useState<CandlestickTimeframe>('1D');
@@ -72,7 +73,7 @@ export const GoldHubPage: React.FC = () => {
     };
   }, []);
 
-  const usdEgp = liveTicks?.fx?.usdEgp ?? liveUsdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? liveUsdEgp ?? overview?.usdEgpRate ?? DEFAULT_USD_EGP;
 
   // Overlay 1-second live WebSocket ticks onto every commodity asset
   const liveAssets: CommodityAsset[] = useMemo(() => {
@@ -291,58 +292,65 @@ export const GoldHubPage: React.FC = () => {
     };
   }, [realBars, selectedAsset, hubCurrency, candlestickTf, usdEgp]);
 
-  // Live 1-second Multi-Currency Bullion Calculator
-  const gold21PriceDisplay = convertBetweenCurrencies(
-    liveAssets.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? 76.3,
+  // Live 1-second Multi-Currency Bullion Calculator (24K Primary Benchmark)
+  const spotGoldUsd =
+    liveAssets.find((a) => a.id === 'gold-spot')?.priceUsd ?? DEFAULT_SPOT_GOLD_USD;
+  const fallbackKarats = computeGoldKaratsFromSpot({
+    spotGoldUsdPerOz: spotGoldUsd,
+    usdEgpRate: usdEgp,
+  });
+
+  const gold24PriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? fallbackKarats.gold24kUsdPerGram,
     'USD',
     hubCurrency,
     usdEgp,
   );
-  const gold24PriceDisplay = convertBetweenCurrencies(
-    liveAssets.find((a) => a.id === 'gold-24k-eg')?.priceUsd ?? 87.2,
+  const gold21PriceDisplay = convertBetweenCurrencies(
+    liveAssets.find((a) => a.id === 'gold-21k-eg')?.priceUsd ?? fallbackKarats.gold21kUsdPerGram,
     'USD',
     hubCurrency,
     usdEgp,
   );
   const goldPoundPriceDisplay = convertBetweenCurrencies(
-    liveAssets.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? 615.8,
+    liveAssets.find((a) => a.id === 'gold-pound-eg')?.priceUsd ?? fallbackKarats.goldPound21k8gUsd,
     'USD',
     hubCurrency,
     usdEgp,
   );
   const silverPriceDisplay = convertBetweenCurrencies(
-    liveAssets.find((a) => a.id === 'silver-spot')?.priceUsd ?? 31.85,
+    liveAssets.find((a) => a.id === 'silver-spot')?.priceUsd ?? 44.5,
     'USD',
     hubCurrency,
     usdEgp,
   );
 
-  const grams21 = calcBudget / Math.max(0.01, gold21PriceDisplay);
   const grams24 = calcBudget / Math.max(0.01, gold24PriceDisplay);
+  const grams21 = calcBudget / Math.max(0.01, gold21PriceDisplay);
   const poundsCount = calcBudget / Math.max(0.01, goldPoundPriceDisplay);
   const silverOz = calcBudget / Math.max(0.01, silverPriceDisplay);
 
   return (
     <div className="space-y-6">
       {/* Top Banner & Hub Controls */}
-      <div className="p-5 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent flex flex-wrap items-center justify-between gap-4 shadow-sm">
+      <div className="p-5 rounded-xl border border-amber-500/30 bg-[#0B1221]/95 flex flex-wrap items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/20 font-bold">
-            <Coins className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-bold shrink-0">
+            <Coins className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
               {language === 'ar'
-                ? 'أسعار الذهب والمعادن والنفط المباشرة'
-                : 'Global Gold, Metals & Oil Hub'}
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono bg-amber-500/20 text-amber-500 font-bold">
-                {language === 'ar' ? 'تحديث لحظي' : '1s Live Quotes'}
+                ? 'مركز الذهب عيار 24 والمعادن والنفط المباشر'
+                : 'Gold 24K Primary, Metals & Oil Hub'}
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/15 text-amber-400 border border-amber-500/30 font-semibold">
+                {language === 'ar' ? 'المعيار الرئيسي: 24K' : '24K PRIMARY BENCHMARK'}
               </span>
             </h1>
             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
               {language === 'ar'
-                ? 'أسعار الذهب والفضة والبلاتين والنحاس وخام برنت والغاز الطبيعي وعيارات الذهب محوّلة فوراً إلى أي عملة.'
-                : 'Live spot quotes & candlesticks for Gold, Silver, Platinum, Copper, Brent, WTI, Natural Gas, and local bullion in 10 currencies.'}
+                ? 'تسعير دقيق لذهب عيار 24 (999.9) استناداً إلى أونصة التروي العالمية (31.1035 غرام) وسعر الصرف الفوري.'
+                : 'Precision 24K (999.9) spot parity anchored to XAU/USD (31.1035g troy oz) & synchronized live FX.'}
             </p>
           </div>
         </div>
@@ -537,20 +545,20 @@ export const GoldHubPage: React.FC = () => {
             </div>
 
             <div className="space-y-2 pt-2 text-xs">
+              <div className="p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 flex items-center justify-between">
+                <span className="font-semibold text-amber-500">
+                  {language === 'ar' ? '★ ذهب عيار 24 (رئيسي)' : '★ Gold 24K (Primary)'} ({formatPrice(gold24PriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}/g):
+                </span>
+                <span className="font-mono font-bold text-amber-500 text-sm tabular-nums">
+                  {grams24.toFixed(2)} g
+                </span>
+              </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
                 <span className="text-slate-600 dark:text-slate-400">
                   {language === 'ar' ? 'ذهب عيار 21' : 'Gold 21K'} ({formatPrice(gold21PriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}/g):
                 </span>
                 <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
                   {grams21.toFixed(2)} g
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">
-                <span className="text-slate-600 dark:text-slate-400">
-                  {language === 'ar' ? 'ذهب عيار 24' : 'Gold 24K'} ({formatPrice(gold24PriceDisplay, hubCurrency, usdEgp, true)} {hubCurrency}/g):
-                </span>
-                <span className="font-mono font-bold text-amber-600 dark:text-amber-400 text-sm tabular-nums">
-                  {grams24.toFixed(2)} g
                 </span>
               </div>
               <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex items-center justify-between">

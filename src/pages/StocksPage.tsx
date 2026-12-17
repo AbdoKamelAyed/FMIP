@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUpDown, Bot, Building2, ChevronLeft, ChevronRight, ExternalLink, History, LineChart, Search } from 'lucide-react';
+import { ArrowUpDown, BellPlus, Bot, Building2, ChevronLeft, ChevronRight, ExternalLink, History, LineChart, Search, Star } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
+import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { TRANSLATIONS } from '../i18n/translations.ts';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
+import { LightweightPriceChart } from '../components/charts/LightweightPriceChart.tsx';
+import { DataOriginNotice, DirectionalValue } from '../components/common/WorkstationPrimitives.tsx';
 import {
   formatCompactNumber,
   formatRegionalCompact,
@@ -15,7 +18,13 @@ import { MARKET_NATURE_PROFILES } from '../data/marketNatureData.ts';
 import { COUNTRY_EXCHANGES, computeMarketSchedule } from '../engines/marketCalendar.ts';
 import { deriveShariahInputsFromStock, evaluateAaoifiStandard21 } from '../engines/shariahEngine.ts';
 import { apiFetchJson } from '../utils/apiClient.ts';
-import type { CompanyProfilePayload, StockSnapshot, UniverseFilter } from '../shared/types.ts';
+import type {
+  CompanyProfilePayload,
+  NormalizedBar,
+  OrderBookMicrostructurePayload,
+  StockSnapshot,
+  UniverseFilter,
+} from '../shared/types.ts';
 
 type SortKey = 'symbol' | 'close' | 'changePercent' | 'change5dPercent' | 'dollarVolume' | 'relVolume';
 type DossierTab = 'PROFILE' | 'METRICS' | 'DIVIDENDS' | 'NEWS';
@@ -55,9 +64,11 @@ export const StocksPage: React.FC = () => {
     selectedSymbol,
     setSelectedSymbol,
     setChartSymbol,
+    addPriceAlert,
   } = useAppStore();
+  const { watchlists, saveWatchlist } = useFirebase();
   const t = TRANSLATIONS[language];
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const marketSched = useMemo(() => computeMarketSchedule(marketRegion, new Date()), [marketRegion]);
 
@@ -72,6 +83,10 @@ export const StocksPage: React.FC = () => {
   const [dossierTab, setDossierTab] = useState<DossierTab>('PROFILE');
   const [profile, setProfile] = useState<CompanyProfilePayload | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(false);
+  const [chartTf, setChartTf] = useState<'1h' | '1d' | '1w' | '1m'>('1d');
+  const [chartBars, setChartBars] = useState<NormalizedBar[]>([]);
+  const [microstructure, setMicrostructure] = useState<OrderBookMicrostructurePayload | null>(null);
+  const [quickStatus, setQuickStatus] = useState<string | null>(null);
 
   const countryExchanges = COUNTRY_EXCHANGES[marketRegion] ?? [];
 
@@ -229,6 +244,32 @@ export const StocksPage: React.FC = () => {
     };
   }, [targetSymbol]);
 
+  useEffect(() => {
+    if (!targetSymbol) return;
+    let active = true;
+    apiFetchJson<{ bars?: NormalizedBar[] }>(
+      `/api/market/bars?symbol=${encodeURIComponent(targetSymbol)}&timeframe=${chartTf}&limit=160`,
+    )
+      .then((json) => {
+        if (active) setChartBars(Array.isArray(json.bars) ? json.bars : []);
+      })
+      .catch(() => {
+        if (active) setChartBars([]);
+      });
+    apiFetchJson<OrderBookMicrostructurePayload>(
+      `/api/market/orderbook/${encodeURIComponent(targetSymbol)}`,
+    )
+      .then((json) => {
+        if (active) setMicrostructure(json);
+      })
+      .catch(() => {
+        if (active) setMicrostructure(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [targetSymbol, chartTf]);
+
   const currentProfile =
     profile && profile.symbol === targetSymbol ? profile : null;
 
@@ -299,11 +340,51 @@ export const StocksPage: React.FC = () => {
     }
   };
 
+  const primaryWatchlist = watchlists[0];
+  const isWatched = Boolean(displayStock && primaryWatchlist?.symbols.includes(displayStock.symbol));
+
+  const handleToggleWatchlist = async () => {
+    if (!displayStock || !primaryWatchlist) return;
+    const exists = primaryWatchlist.symbols.includes(displayStock.symbol);
+    const nextSymbols = exists
+      ? primaryWatchlist.symbols.filter((s) => s !== displayStock.symbol)
+      : [...primaryWatchlist.symbols, displayStock.symbol];
+    await saveWatchlist({ ...primaryWatchlist, symbols: nextSymbols });
+    setQuickStatus(
+      exists
+        ? `${displayStock.symbol} removed from ${primaryWatchlist.name}`
+        : `${displayStock.symbol} added to ${primaryWatchlist.name}`,
+    );
+    setTimeout(() => setQuickStatus(null), 2500);
+  };
+
+  const handleQuickAlert = () => {
+    if (!displayStock) return;
+    addPriceAlert({
+      symbol: displayStock.symbol,
+      condition: 'PCT_CHANGE_ABS',
+      threshold: 2.5,
+      currency: displayStock.currency,
+      note: 'Quick Trading Desk volatility rule (>= 2.5% 1D move)',
+    });
+    setQuickStatus(`Alert rule armed for ${displayStock.symbol} (±2.5% 1D)`);
+    setTimeout(() => setQuickStatus(null), 2800);
+  };
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-      <div className="xl:col-span-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-col overflow-hidden">
-        {/* Market Universe Header & Closed/Live Freeze Banner */}
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A] flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="space-y-3.5">
+      <DataOriginNotice
+        mode="SIMULATED_DESK"
+        titleEn="Research & Simulated Trading Workstation"
+        titleAr="محطة تداول وأبحاث محاكاة"
+        detailEn="Exchange quotes, candlesticks, top-of-book VWAP & tape are live/delayed market telemetry; no live broker routing is connected."
+        detailAr="الأسعار والشموع وشريط الصفقات لأغراض البحث والمراقبة فقط؛ لا يوجد ربط مباشر لتنفيذ أوامر التداول لدى وسيط."
+      />
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <div className="xl:col-span-2 fmip-panel flex flex-col overflow-hidden">
+          {/* Market Universe Header & Closed/Live Freeze Banner */}
+          <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-slate-900 dark:text-white">
               {regionProfile.flag} {regionProfile.countryName} Equities
@@ -528,19 +609,11 @@ export const StocksPage: React.FC = () => {
                   <td className="px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap">
                     {formatRegionalPrice(s.close, s.currency, currency, usdEgp)}
                   </td>
-                  <td
-                    className={`px-2 py-2 text-end font-mono tabular-nums font-medium whitespace-nowrap ${
-                      s.changePercent >= 0 ? 'text-emerald-500' : 'text-rose-500'
-                    }`}
-                  >
-                    {formatSignedPct(s.changePercent)}
+                  <td className="px-2 py-2 text-end">
+                    <DirectionalValue value={s.changePercent} formatted={formatSignedPct(s.changePercent)} />
                   </td>
-                  <td
-                    className={`px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap ${
-                      s.change5dPercent >= 0 ? 'text-emerald-500' : 'text-rose-500'
-                    }`}
-                  >
-                    {formatSignedPct(s.change5dPercent)}
+                  <td className="px-2 py-2 text-end">
+                    <DirectionalValue value={s.change5dPercent} formatted={formatSignedPct(s.change5dPercent)} />
                   </td>
                   <td className="px-2 py-2 text-end font-mono tabular-nums whitespace-nowrap">
                     {formatRegionalCompact(s.dollarVolume, s.currency, currency, usdEgp)}
@@ -587,21 +660,91 @@ export const StocksPage: React.FC = () => {
         )}
       </div>
 
-      {/* Single Stock Company Profile, History & Logo Dossier */}
-      <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg p-5 space-y-4 h-fit">
-        {displayStock ? (
-          <>
-            {/* Header with Official Vector Logo */}
-            <div className="border-b border-slate-200 dark:border-slate-800 pb-3.5">
-              <div className="flex items-start gap-3">
-                <CompanyLogo
-                  code={displayStock.code}
+      {/* Right Column: Interactive Trading Chart + Orderbook Tape + Dossier */}
+      <div className="space-y-4">
+        {/* Trading Chart & Depth Dock */}
+        {displayStock && (
+          <div className="fmip-panel overflow-hidden">
+            <div className="px-3.5 py-2 border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] flex items-center justify-between gap-2">
+              <span className="text-xs font-mono font-semibold text-slate-800 dark:text-slate-100">
+                {displayStock.symbol} · {chartTf.toUpperCase()} Chart &amp; Tape
+              </span>
+              <div className="inline-flex border border-[var(--border-hairline)] rounded overflow-hidden text-[10.5px] font-mono">
+                {(['1h', '1d', '1w', '1m'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setChartTf(tf)}
+                    className={`px-2 py-0.5 ${
+                      chartTf === tf
+                        ? 'bg-sky-600 text-white font-semibold'
+                        : 'text-slate-500 dark:text-slate-300'
+                    }`}
+                  >
+                    {tf.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="p-2">
+              {chartBars.length > 0 ? (
+                <LightweightPriceChart
+                  bars={chartBars}
                   symbol={displayStock.symbol}
-                  name={displayStock.name}
-                  logoid={currentProfile?.logoid ?? displayStock.logoid ?? null}
-                  logoUrl={currentProfile?.logoUrl ?? null}
-                  size="lg"
+                  chartStyle="CANDLESTICK"
+                  nativeCurrency={displayStock.currency}
+                  height={210}
                 />
+              ) : (
+                <div className="h-[210px] flex items-center justify-center text-xs font-mono text-slate-500">
+                  OHLCV bar feed unavailable for {displayStock.symbol} ({chartTf.toUpperCase()})
+                </div>
+              )}
+            </div>
+            {microstructure?.topOfBook && (
+              <div className="px-3.5 py-2 border-t border-[var(--border-hairline)] bg-[var(--surface-elevated)] grid grid-cols-4 gap-2 text-[10.5px] font-mono tabular-nums">
+                <div>
+                  <span className="text-slate-400 block">LAST</span>
+                  <span className="font-semibold">
+                    {formatRegionalPrice(microstructure.topOfBook.last, displayStock.currency, currency, usdEgp)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">VWAP</span>
+                  <span className="text-sky-500 font-semibold">
+                    {microstructure.topOfBook.vwap !== null
+                      ? formatRegionalPrice(microstructure.topOfBook.vwap, displayStock.currency, currency, usdEgp)
+                      : '—'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">HIGH</span>
+                  <span>{formatRegionalPrice(microstructure.topOfBook.high, displayStock.currency, currency, usdEgp)}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block">LOW</span>
+                  <span>{formatRegionalPrice(microstructure.topOfBook.low, displayStock.currency, currency, usdEgp)}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Single Stock Company Profile, History & Logo Dossier */}
+        <div className="fmip-panel p-4 space-y-4 h-fit">
+          {displayStock ? (
+            <>
+              {/* Header with Official Vector Logo & Quick Desk Actions */}
+              <div className="border-b border-[var(--border-hairline)] pb-3">
+                <div className="flex items-start gap-3">
+                  <CompanyLogo
+                    code={displayStock.code}
+                    symbol={displayStock.symbol}
+                    name={displayStock.name}
+                    logoid={currentProfile?.logoid ?? displayStock.logoid ?? null}
+                    logoUrl={currentProfile?.logoUrl ?? null}
+                    size="lg"
+                  />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-sm font-bold text-sky-600 dark:text-sky-400">
@@ -659,6 +802,32 @@ export const StocksPage: React.FC = () => {
                       usdEgp,
                     )}
                   </span>
+                )}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleWatchlist()}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-mono ${
+                    isWatched
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-500 font-semibold'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Star className="w-3 h-3" />
+                  <span>{isWatched ? (language === 'ar' ? 'في المتابعة' : 'Watching') : (language === 'ar' ? '+ متابعة' : '+ Watchlist')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleQuickAlert}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-slate-600 dark:text-slate-300 hover:border-sky-500/50 text-[11px] font-mono"
+                >
+                  <BellPlus className="w-3 h-3 text-sky-500" />
+                  <span>{language === 'ar' ? '+ تنبيه سعر' : '+ Price Alert'}</span>
+                </button>
+                {quickStatus && (
+                  <span className="text-[10.5px] font-mono text-emerald-500">{quickStatus}</span>
                 )}
               </div>
             </div>
@@ -1015,6 +1184,8 @@ export const StocksPage: React.FC = () => {
         ) : (
           <p className="text-xs text-slate-500">{t.common.noData}</p>
         )}
+        </div>
+      </div>
       </div>
     </div>
   );

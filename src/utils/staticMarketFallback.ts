@@ -219,15 +219,15 @@ function hashSymbolSeed(sym: string): number {
 }
 
 const COMMODITY_ANCHORS: Record<string, { price: number; change5dPct: number; volume: number }> = {
-  'GC=F': { price: 2685.4, change5dPct: 1.4, volume: 185000 },
-  'SI=F': { price: 31.85, change5dPct: 2.1, volume: 78000 },
-  'PL=F': { price: 948.5, change5dPct: -0.8, volume: 22000 },
-  'PA=F': { price: 982.0, change5dPct: 1.6, volume: 14000 },
-  'HG=F': { price: 4.18, change5dPct: 1.1, volume: 65000 },
-  'BZ=F': { price: 72.6, change5dPct: 1.5, volume: 290000 },
-  'CL=F': { price: 68.8, change5dPct: 1.2, volume: 340000 },
-  'NG=F': { price: 3.12, change5dPct: -1.9, volume: 145000 },
-  'BRENT/USD': { price: 72.6, change5dPct: 1.5, volume: 290000 },
+  'GC=F': { price: 3793.65, change5dPct: 1.4, volume: 185000 },
+  'SI=F': { price: 44.5, change5dPct: 2.1, volume: 78000 },
+  'PL=F': { price: 1380.0, change5dPct: -0.8, volume: 22000 },
+  'PA=F': { price: 1165.0, change5dPct: 1.6, volume: 14000 },
+  'HG=F': { price: 5.05, change5dPct: 1.1, volume: 65000 },
+  'BZ=F': { price: 73.2, change5dPct: 1.5, volume: 290000 },
+  'CL=F': { price: 69.8, change5dPct: 1.2, volume: 340000 },
+  'NG=F': { price: 3.35, change5dPct: -1.9, volume: 145000 },
+  'BRENT/USD': { price: 73.2, change5dPct: 1.5, volume: 290000 },
 };
 
 const EXTRA_BENCHMARK_ANCHORS: Record<string, { price: number; change5dPct: number; volume: number }> = {
@@ -603,7 +603,7 @@ export function resolveStaticApiEndpoint(
   const parsed = new URL(rawUrl, 'http://localhost');
   const pathname = parsed.pathname;
   const search = parsed.searchParams;
-  const usdEgpMacro = archive.macroCbeFx.find((m) => m.name === 'USD / EGP')?.value ?? 54.07;
+  const usdEgpMacro = archive.macroCbeFx.find((m) => m.name === 'USD / EGP')?.value ?? 53.96;
 
   if (pathname === '/api/health') {
     return {

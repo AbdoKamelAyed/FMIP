@@ -45,6 +45,8 @@ import {
   mergeLiveQuoteIfMarketOpen,
 } from './src/engines/marketCalendar.ts';
 import { INTERNATIONAL_MARKETS } from './src/data/internationalMarketsData.ts';
+import { COMMODITIES_DATA } from './src/data/commoditiesData.ts';
+import { computeEgxCrossRates, computeGoldKaratsFromSpot } from './src/engines/goldPricing.ts';
 import {
   buildTarGzBuffer,
   normalizeGithubReleases,
@@ -59,6 +61,7 @@ import {
   scanLocalReleasesDirectory,
 } from './src/engines/localReleases.ts';
 import type {
+  CbePolicyRateInfo,
   CompanyProfilePayload,
   LiveSessionPayload,
   LiveTickFrame,
@@ -155,8 +158,108 @@ async function startServer() {
   const egx0Manager = new Egx0FeedManager();
   const events = detectMarketEvents(archive.stocks);
 
-  const usdEgpMacro = archive.macroCbeFx.find((m) => m.name === 'USD / EGP')?.value ?? 54.07;
+  const usdEgpMacro = archive.macroCbeFx.find((m) => m.name === 'USD / EGP')?.value ?? 53.96;
   let cachedTickBase: LiveTickFrame | null = null;
+  let lastCommoditiesFetchMs = 0;
+
+  const syncMacroIndicatorsWithLiveFx = (
+    indicators: typeof archive.macroCbeFx,
+    comm: Awaited<ReturnType<ProviderManager['fetchLiveCommoditiesAndFx']>> | null,
+    cbePolicy: CbePolicyRateInfo | null = null,
+  ) => {
+    const usdEgpVal = comm?.usdEgp ?? cachedTickBase?.fx?.usdEgp ?? usdEgpMacro;
+    const cross = computeEgxCrossRates({
+      usdEgp: usdEgpVal,
+      eurEgp: comm?.eurEgp ?? cachedTickBase?.fx?.eurEgp,
+      gbpEgp: comm?.gbpEgp ?? cachedTickBase?.fx?.gbpEgp,
+      gbpUsd: comm?.gbpUsd ?? cachedTickBase?.fx?.gbpUsd,
+      sarUsd: comm?.sarUsd ?? cachedTickBase?.fx?.sarUsd,
+      aedUsd: comm?.aedUsd ?? cachedTickBase?.fx?.aedUsd,
+    });
+    const spotGoldUsd =
+      comm?.quotes?.['gold-spot']?.priceUsd ??
+      cachedTickBase?.commodities?.['gold-spot']?.priceUsd ??
+      3793.65;
+    const karats = computeGoldKaratsFromSpot({
+      spotGoldUsdPerOz: spotGoldUsd,
+      usdEgpRate: cross.usdEgp,
+    });
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    const updated = indicators.map((m) => {
+      const nameLower = m.name.toLowerCase();
+      if (cbePolicy && (m.id.includes('deposit') || nameLower.includes('overnight deposit'))) {
+        return {
+          ...m,
+          value: cbePolicy.depositRatePct,
+          previousValue: cbePolicy.previousDepositRatePct ?? m.previousValue,
+          date: cbePolicy.decisionDate,
+          source: cbePolicy.source,
+        };
+      }
+      if (cbePolicy && (m.id.includes('lending') || nameLower.includes('overnight lending'))) {
+        return {
+          ...m,
+          value: cbePolicy.lendingRatePct,
+          date: cbePolicy.decisionDate,
+          source: cbePolicy.source,
+        };
+      }
+      if (m.name === 'USD / EGP') {
+        return { ...m, value: Number(cross.usdEgp.toFixed(4)), date: todayStr, source: 'Live FX Cross (TV / Yahoo / ER-API)' };
+      }
+      if (m.name === 'EUR / EGP') {
+        return { ...m, value: Number(cross.eurEgp.toFixed(4)), date: todayStr, source: 'Live FX Cross (FX_IDC:EUREGP)' };
+      }
+      if (m.name === 'GBP / EGP') {
+        return { ...m, value: Number(cross.gbpEgp.toFixed(4)), date: todayStr, source: 'Live FX Cross (FX_IDC:GBPEGP)' };
+      }
+      if (m.name === 'SAR / EGP') {
+        return { ...m, value: Number(cross.sarEgp.toFixed(4)), date: todayStr, source: 'Live FX Cross (USD/EGP ÷ USD/SAR)' };
+      }
+      if (m.name === 'AED / EGP') {
+        return { ...m, value: Number(cross.aedEgp.toFixed(4)), date: todayStr, source: 'Live FX Cross (USD/EGP ÷ USD/AED)' };
+      }
+      if (m.name.includes('24K')) {
+        return {
+          ...m,
+          name: 'Gold 24K Primary Benchmark (Egypt)',
+          nameAr: 'سعر الذهب عيار 24 الرئيسي (مصر)',
+          value: karats.gold24kEgpPerGram,
+          date: todayStr,
+          source: 'Spot XAU/USD ÷ 31.1035 × Live USD/EGP',
+        };
+      }
+      if (m.name.includes('21K')) {
+        return {
+          ...m,
+          value: karats.gold21kEgpPerGram,
+          date: todayStr,
+          source: '24K Parity × (21/24)',
+        };
+      }
+      if (m.name.includes('International Spot Gold')) {
+        return {
+          ...m,
+          value: Number(spotGoldUsd.toFixed(2)),
+          date: todayStr,
+          source: 'Live XAU/USD Spot',
+        };
+      }
+      return m;
+    });
+
+    // Ensure 24K Gold appears before 21K Gold in macro grids
+    const idx24 = updated.findIndex((x) => x.name.includes('24K'));
+    const idx21 = updated.findIndex((x) => x.name.includes('21K'));
+    if (idx24 > idx21 && idx21 >= 0) {
+      const copy = [...updated];
+      const [item24] = copy.splice(idx24, 1);
+      copy.splice(idx21, 0, item24);
+      return copy;
+    }
+    return updated;
+  };
 
   const getEnrichedUniverse = async (): Promise<StockSnapshot[]> => {
     const [tvSession, yahooMap] = await Promise.all([
@@ -198,20 +301,42 @@ async function startServer() {
 
   const resolveLiveSessionQuote = async (symbol: string): Promise<LiveSessionQuoteInput | null> => {
     const up = symbol.trim().toUpperCase();
-    const isEgx = up.endsWith('.EGX') || up === 'EGX30.INDX' || up === 'SHARIAH.INDX';
-    if (up === 'EGX30.INDX') {
+    const isEgx =
+      up.endsWith('.EGX') ||
+      up === 'EGX30.INDX' ||
+      up === 'EGX70.INDX' ||
+      up === 'EGX100.INDX' ||
+      up === 'TAMAYUZ.INDX' ||
+      up === 'SHARIAH.INDX';
+    if (up === 'EGX30.INDX' || up === 'EGX70.INDX' || up === 'EGX100.INDX' || up === 'TAMAYUZ.INDX') {
       const tvEgx = await providerManager.fetchTradingViewEgxSession(30).catch(() => null);
-      if (tvEgx?.egx30Quote && tvEgx.egx30Quote.close > 0) {
+      const tvQuote =
+        up === 'EGX30.INDX'
+          ? tvEgx?.egx30Quote
+          : up === 'EGX70.INDX'
+            ? tvEgx?.egx70Quote
+            : up === 'EGX100.INDX'
+              ? tvEgx?.egx100Quote
+              : tvEgx?.tamayuzQuote;
+      if (tvQuote && tvQuote.close > 0) {
         return {
-          close: tvEgx.egx30Quote.close,
-          open: tvEgx.egx30Quote.open,
-          high: tvEgx.egx30Quote.high,
-          low: tvEgx.egx30Quote.low,
-          volume: tvEgx.egx30Quote.volume,
+          close: tvQuote.close,
+          open: tvQuote.open,
+          high: tvQuote.high,
+          low: tvQuote.low,
+          volume: tvQuote.volume,
           source: 'TradingView EGX Live',
         };
       }
-      const tickIdx = cachedTickBase?.indices?.EGX;
+      const tickKey =
+        up === 'EGX30.INDX'
+          ? 'EGX'
+          : up === 'EGX70.INDX'
+            ? 'EGX70'
+            : up === 'EGX100.INDX'
+              ? 'EGX100'
+              : 'TAMAYUZ';
+      const tickIdx = cachedTickBase?.indices?.[tickKey];
       if (tickIdx && tickIdx.price > 0) {
         return { close: tickIdx.price, source: 'TradingView EGX Live' };
       }
@@ -335,24 +460,40 @@ async function startServer() {
 
     let bars = mergeHistoricalAndLiveBars(archiveBars, upstreamBars, tf);
 
-    // Quote-anchored fallback ONLY when Yahoo & DataCedar return nothing on an international ticker
+    // Quote-anchored fallback ONLY when Yahoo & DataCedar return nothing on an index / international ticker
     if (!bars && !symbol.endsWith('.EGX')) {
-      const tvQuote = await providerManager.fetchTradingViewIntlTicker(symbol).catch(() => null);
+      const upSym = symbol.trim().toUpperCase();
+      let tvQuote = null;
+      if (upSym === 'EGX70.INDX' || upSym === 'EGX100.INDX' || upSym === 'TAMAYUZ.INDX' || upSym === 'EGX30.INDX') {
+        const tvEgx = await providerManager.fetchTradingViewEgxSession(30).catch(() => null);
+        tvQuote =
+          upSym === 'EGX70.INDX'
+            ? tvEgx?.egx70Quote ?? null
+            : upSym === 'EGX100.INDX'
+              ? tvEgx?.egx100Quote ?? null
+              : upSym === 'TAMAYUZ.INDX'
+                ? tvEgx?.tamayuzQuote ?? null
+                : tvEgx?.egx30Quote ?? null;
+      } else {
+        tvQuote = await providerManager.fetchTradingViewIntlTicker(symbol).catch(() => null);
+      }
       if (tvQuote && tvQuote.close > 0) {
         const count = 45;
         const synth: NormalizedBar[] = [];
         const dayMs = 86400000;
         const now = Date.now();
         const monthlyRet = (tvQuote.perfMonth ?? 2.0) / 100;
-        let price = tvQuote.close / (1 + monthlyRet);
+        let price = tvQuote.close / Math.max(0.2, 1 + monthlyRet);
         for (let i = count; i >= 1; i--) {
           const ts = now - i * dayMs;
           const stepDrift = (tvQuote.close - price) / Math.max(1, i);
-          const wave = Math.sin(i * 0.7) * tvQuote.close * 0.008;
+          const wave = i === 1 ? 0 : Math.sin(i * 0.7) * tvQuote.close * 0.006;
           const open = Number(price.toFixed(3));
-          const close = Number(Math.max(0.01, price + stepDrift + wave).toFixed(3));
-          const high = Number((Math.max(open, close) * 1.007).toFixed(3));
-          const low = Number((Math.min(open, close) * 0.993).toFixed(3));
+          const close = i === 1
+            ? Number((tvQuote.close - tvQuote.changeAbs).toFixed(3))
+            : Number(Math.max(0.01, price + stepDrift + wave).toFixed(3));
+          const high = Number((Math.max(open, close) * 1.006).toFixed(3));
+          const low = Number((Math.min(open, close) * 0.994).toFixed(3));
           synth.push({
             date: new Date(ts).toISOString().slice(0, 10),
             timestamp: ts,
@@ -366,6 +507,20 @@ async function startServer() {
           });
           price = close;
         }
+        const todayDateStr = new Date(now).toISOString().slice(0, 10);
+        const todayOpen = tvQuote.open > 0 ? tvQuote.open : tvQuote.close;
+        const todayClose = tvQuote.close;
+        synth.push({
+          date: todayDateStr,
+          timestamp: now,
+          open: Number(todayOpen.toFixed(3)),
+          high: Number(Math.max(tvQuote.high || todayClose, todayOpen, todayClose).toFixed(3)),
+          low: Number(Math.min(tvQuote.low > 0 ? tvQuote.low : todayClose, todayOpen, todayClose).toFixed(3)),
+          close: Number(todayClose.toFixed(3)),
+          adjustedClose: Number(todayClose.toFixed(3)),
+          volume: Math.max(0, Math.round(tvQuote.volume || 0)),
+          source: 'TradingView EGX Live',
+        });
         bars = synth;
       }
     }
@@ -1119,19 +1274,104 @@ async function startServer() {
     });
   });
 
-  // Overview Summary with Live TradingView + Yahoo Bar Merge & EGX0 Feed Integration
+  // Overview Summary with Live TradingView + Yahoo Bar Merge, EGX70/EGX100, Live CBE & EGX0 Integration
   app.get('/api/market/overview', async (_req, res) => {
     providerManager.recordLocalHit();
     const shariahBars = archive.barsByKey.get('SHARIAH.INDX:1m') ?? [];
 
-    const [egx0Feed, enrichedUniverse, resolvedEgx30] = await Promise.all([
+    const [
+      egx0Feed,
+      enrichedUniverse,
+      resolvedEgx30,
+      resolvedEgx70,
+      resolvedEgx100,
+      liveComm,
+      cbePolicy,
+      tvSession,
+    ] = await Promise.all([
       egx0Manager.getFeed().catch(() => null),
       getEnrichedUniverse(),
       resolveSymbolBars('EGX30.INDX', '1d').catch(() => null),
+      resolveSymbolBars('EGX70.INDX', '1d').catch(() => null),
+      resolveSymbolBars('EGX100.INDX', '1d').catch(() => null),
+      providerManager.fetchLiveCommoditiesAndFx().catch(() => null),
+      providerManager.fetchLiveCbePolicyRates().catch(() => null),
+      providerManager.fetchTradingViewEgxSession(30).catch(() => null),
     ]);
+
+    if (liveComm && cachedTickBase) {
+      cachedTickBase.fx = {
+        ...cachedTickBase.fx,
+        usdEgp: liveComm.usdEgp,
+        eurEgp: liveComm.eurEgp,
+        gbpEgp: liveComm.gbpEgp,
+        sarEgp: liveComm.sarEgp,
+        aedEgp: liveComm.aedEgp,
+        sarUsd: liveComm.sarUsd,
+        aedUsd: liveComm.aedUsd,
+        cnyUsd: liveComm.cnyUsd,
+        hkdUsd: liveComm.hkdUsd,
+        jpyUsd: liveComm.jpyUsd,
+        inrUsd: liveComm.inrUsd,
+        gbpUsd: liveComm.gbpUsd,
+      };
+      cachedTickBase.commodities = liveComm.quotes;
+    }
+
     const egx30Bars = resolvedEgx30 ?? archive.barsByKey.get('EGX30.INDX:1d') ?? [];
+    const buildIdxPair = (
+      bars: NormalizedBar[] | null,
+      tvQuote: { close: number; changeAbs: number; open: number; high: number; low: number; volume: number } | null | undefined,
+      symName: string,
+    ): { latest: NormalizedBar | null; prev: NormalizedBar | null } => {
+      if (bars && bars.length >= 2) {
+        return {
+          latest: bars[bars.length - 1] ?? null,
+          prev: bars[bars.length - 2] ?? null,
+        };
+      }
+      if (tvQuote && tvQuote.close > 0) {
+        const nowTs = Date.now();
+        const todayDate = new Date(nowTs).toISOString().slice(0, 10);
+        const prevDate = new Date(nowTs - 86400000).toISOString().slice(0, 10);
+        const prevClose = Number((tvQuote.close - tvQuote.changeAbs).toFixed(2));
+        return {
+          latest: {
+            date: todayDate,
+            timestamp: nowTs,
+            open: tvQuote.open > 0 ? tvQuote.open : tvQuote.close,
+            high: tvQuote.high > 0 ? tvQuote.high : tvQuote.close,
+            low: tvQuote.low > 0 ? tvQuote.low : tvQuote.close,
+            close: tvQuote.close,
+            adjustedClose: tvQuote.close,
+            volume: tvQuote.volume || 0,
+            source: `TradingView ${symName}`,
+          },
+          prev: {
+            date: prevDate,
+            timestamp: nowTs - 86400000,
+            open: prevClose,
+            high: prevClose,
+            low: prevClose,
+            close: prevClose,
+            adjustedClose: prevClose,
+            volume: 0,
+            source: `TradingView ${symName}`,
+          },
+        };
+      }
+      return {
+        latest: bars?.[bars.length - 1] ?? null,
+        prev: bars?.[bars.length - 2] ?? null,
+      };
+    };
+
+    const egx30Pair = buildIdxPair(egx30Bars, tvSession?.egx30Quote, 'EGX30');
+    const egx70Pair = buildIdxPair(resolvedEgx70, tvSession?.egx70Quote, 'EGX70');
+    const egx100Pair = buildIdxPair(resolvedEgx100, tvSession?.egx100Quote, 'EGX100');
+
     const latestLiveDate =
-      egx30Bars[egx30Bars.length - 1]?.date ??
+      egx30Pair.latest?.date ??
       enrichedUniverse[0]?.date ??
       getLatestTradingSessionDate('EGX');
     const egx0IsCurrent = Boolean(egx0Feed && egx0Feed.lastUpdated >= latestLiveDate);
@@ -1151,25 +1391,32 @@ async function startServer() {
       .slice(0, 8);
 
     const liveEvents = detectMarketEvents(enrichedUniverse, egx0Feed);
+    const syncedUsdEgp = liveComm?.usdEgp ?? cachedTickBase?.fx?.usdEgp ?? usdEgpMacro;
+    const syncedMacroHighlights = syncMacroIndicatorsWithLiveFx(archive.macroCbeFx, liveComm, cbePolicy);
 
     const payload: MarketOverviewPayload = {
       asOfDate: latestLiveDate,
-      usdEgpRate: cachedTickBase?.fx?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpMacro,
+      usdEgpRate: syncedUsdEgp,
       totalStocks: enrichedUniverse.length,
       advancers,
       decliners,
       unchanged,
       totalTurnoverEGP,
-      egx30Latest: egx30Bars[egx30Bars.length - 1] ?? null,
-      egx30Prev: egx30Bars[egx30Bars.length - 2] ?? null,
+      egx30Latest: egx30Pair.latest,
+      egx30Prev: egx30Pair.prev,
+      egx70Latest: egx70Pair.latest,
+      egx70Prev: egx70Pair.prev,
+      egx100Latest: egx100Pair.latest,
+      egx100Prev: egx100Pair.prev,
       shariahLatest: shariahBars[shariahBars.length - 1] ?? null,
+      cbePolicy,
       topGainers,
       topLosers,
       mostActiveTurnover,
       mostActiveRelVol,
       sectors: archive.sectors,
       events: liveEvents.slice(0, 30),
-      macroHighlights: archive.macroCbeFx,
+      macroHighlights: syncedMacroHighlights,
       egx0Feed,
       dataStatus: 'VERIFIED_EOD_SNAPSHOT',
     };
@@ -1235,9 +1482,40 @@ async function startServer() {
   app.get('/api/market/commodities', async (_req, res) => {
     try {
       const payload = await providerManager.fetchLiveCommoditiesAndFx();
+      if (cachedTickBase) {
+        cachedTickBase.fx = {
+          ...cachedTickBase.fx,
+          usdEgp: payload.usdEgp,
+          eurEgp: payload.eurEgp,
+          gbpEgp: payload.gbpEgp,
+          sarEgp: payload.sarEgp,
+          aedEgp: payload.aedEgp,
+          sarUsd: payload.sarUsd,
+          aedUsd: payload.aedUsd,
+          cnyUsd: payload.cnyUsd,
+          hkdUsd: payload.hkdUsd,
+          jpyUsd: payload.jpyUsd,
+          inrUsd: payload.inrUsd,
+          gbpUsd: payload.gbpUsd,
+        };
+        cachedTickBase.commodities = payload.quotes;
+      }
+      const commodities = COMMODITIES_DATA.map((asset) => {
+        const q = payload.quotes[asset.id];
+        if (!q) return asset;
+        return {
+          ...asset,
+          priceUsd: q.priceUsd,
+          change24hPct: q.change24hPct,
+          high24hUsd: q.high24hUsd,
+          low24hUsd: q.low24hUsd,
+        };
+      });
       res.json({
         fetchedAt: new Date().toISOString(),
+        usdEgpRate: payload.usdEgp,
         ...payload,
+        commodities,
       });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Commodities feed error' });
@@ -1267,10 +1545,11 @@ async function startServer() {
     ) => {
       const q = commRes?.quotes ?? {};
       const defs = [
-        { id: 'gold-spot', symbol: 'XAU/USD', name: 'Gold Spot', nameAr: 'الذهب الفوري (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'gold-24k-eg', symbol: 'GOLD-24K', name: 'Gold 24K (Primary Pure Bullion /g)', nameAr: 'ذهب عيار 24 (المعيار الرئيسي / جم)', category: 'PRECIOUS_METALS', unit: 'g' },
+        { id: 'gold-spot', symbol: 'XAU/USD', name: 'Gold Spot (Troy Ounce)', nameAr: 'الذهب الفوري (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
+        { id: 'gold-21k-eg', symbol: 'GOLD-21K', name: 'Gold 21K (/g)', nameAr: 'ذهب عيار 21 (للغرام)', category: 'PRECIOUS_METALS', unit: 'g' },
         { id: 'silver-spot', symbol: 'XAG/USD', name: 'Silver Spot', nameAr: 'الفضة الفورية (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
         { id: 'platinum-spot', symbol: 'XPT/USD', name: 'Platinum', nameAr: 'البلاتين (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
-        { id: 'palladium-spot', symbol: 'XPD/USD', name: 'Palladium', nameAr: 'البلاديوم (أوقية)', category: 'PRECIOUS_METALS', unit: 'oz' },
         { id: 'copper-spot', symbol: 'HG/USD', name: 'Copper', nameAr: 'النحاس (رطل)', category: 'PRECIOUS_METALS', unit: 'lb' },
         { id: 'brent-crude', symbol: 'BZ=F', name: 'Brent Crude Oil', nameAr: 'خام برنت القياسي', category: 'ENERGY_OILS', unit: 'bbl' },
         { id: 'wti-crude', symbol: 'CL=F', name: 'WTI Crude Oil', nameAr: 'خام غرب تكساس (WTI)', category: 'ENERGY_OILS', unit: 'bbl' },
@@ -1391,6 +1670,26 @@ async function startServer() {
       url: a.url,
     }));
 
+    const effectiveUsdEgp = commRes?.usdEgp ?? cachedTickBase?.fx?.usdEgp ?? usdEgpNow;
+    const spotGoldUsd = commRes?.quotes?.['gold-spot']?.priceUsd ?? cachedTickBase?.commodities?.['gold-spot']?.priceUsd ?? 3793.65;
+    const karats = computeGoldKaratsFromSpot({
+      spotGoldUsdPerOz: spotGoldUsd,
+      usdEgpRate: effectiveUsdEgp,
+    });
+    const syncedEgx0Feed = egx0Feed
+      ? {
+          ...egx0Feed,
+          fxAndGold: {
+            ...egx0Feed.fxAndGold,
+            usdEgp: effectiveUsdEgp,
+            goldOunceUsd: spotGoldUsd,
+            gold24kEgp: karats.gold24kEgpPerGram,
+            gold21kEgp: karats.gold21kEgpPerGram,
+            gold18kEgp: karats.gold18kEgpPerGram,
+          },
+        }
+      : null;
+
     const payload = buildRegionalDailySessionReport({
       region: 'EGX',
       marketSchedule,
@@ -1402,14 +1701,14 @@ async function startServer() {
       benchmarkChangePct: idxPct,
       exchangeName: profile.exchangeName,
       currencyCode: 'EGP',
-      rateToUsd: commRes?.usdEgp ?? usdEgpNow,
-      usdEgp: commRes?.usdEgp ?? egx0Feed?.fxAndGold.usdEgp ?? usdEgpNow,
+      rateToUsd: effectiveUsdEgp,
+      usdEgp: effectiveUsdEgp,
       advancers,
       decliners,
       totalTurnoverLocal: totalTurnoverEGP,
       sectors: archive.sectors,
       stocks: enrichedUniverse,
-      egx0Feed,
+      egx0Feed: syncedEgx0Feed,
       commodities: mapCommoditiesList(commRes),
       marketNews,
     });
@@ -1618,6 +1917,9 @@ async function startServer() {
         feedSource: 'TradingView Egypt Scanner (EGX)',
         fetchedAt: new Date().toISOString(),
         egx30Quote: tv.egx30Quote,
+        egx70Quote: tv.egx70Quote,
+        egx100Quote: tv.egx100Quote,
+        tamayuzQuote: tv.tamayuzQuote,
         totalInstruments: tv.totalInstruments,
         rows: tv.rows,
       };
@@ -1629,6 +1931,9 @@ async function startServer() {
         feedSource: 'TradingView Egypt Scanner (EGX)',
         fetchedAt: new Date().toISOString(),
         egx30Quote: null,
+        egx70Quote: null,
+        egx100Quote: null,
+        tamayuzQuote: null,
         totalInstruments: 0,
         rows: [],
         statusMessage: `TradingView live scanner unavailable (${
@@ -1928,24 +2233,46 @@ async function startServer() {
     res.json({ events: liveEvents });
   });
 
-  // Macroeconomic Intelligence (Local CBE/FX + World Bank Live)
+  // Macroeconomic Intelligence (Local CBE/FX + Live Synced FX/Gold/CBE Policy + World Bank Live)
   app.get('/api/macro', async (_req, res) => {
     providerManager.recordLocalHit();
     let worldBank: Awaited<ReturnType<ProviderManager['fetchWorldBankEgyptMacro']>> = [];
     let worldBankStatus: 'LIVE' | 'UNAVAILABLE' = 'LIVE';
-    try {
-      worldBank = await providerManager.fetchWorldBankEgyptMacro();
-      if (worldBank.length === 0) worldBankStatus = 'UNAVAILABLE';
-    } catch {
-      worldBankStatus = 'UNAVAILABLE';
-    }
+    const [wbRes, liveComm, cbePolicy, yahooFxDaily] = await Promise.all([
+      providerManager.fetchWorldBankEgyptMacro().catch(() => []),
+      providerManager.fetchLiveCommoditiesAndFx().catch(() => null),
+      providerManager.fetchLiveCbePolicyRates().catch(() => null),
+      providerManager.fetchYahooEgxBars('USDEGP.FOREX', '1d').catch(() => null),
+    ]);
+    worldBank = wbRes;
+    if (worldBank.length === 0) worldBankStatus = 'UNAVAILABLE';
 
     const usdEgpSeries = archive.barsByKey.get('USDEGP.FOREX:1m') ?? [];
+    const syncedCbeAndFx = syncMacroIndicatorsWithLiveFx(archive.macroCbeFx, liveComm, cbePolicy);
+    const liveUsdEgp = liveComm?.usdEgp ?? cachedTickBase?.fx?.usdEgp ?? usdEgpMacro;
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    // Combine monthly historical bars with recent Yahoo Finance EGP=X points + live today rate
+    const byMonth = new Map<string, { date: string; close: number }>();
+    for (const pt of usdEgpSeries.slice(-115)) {
+      byMonth.set(pt.date.slice(0, 7), { date: pt.date, close: pt.close });
+    }
+    if (yahooFxDaily && yahooFxDaily.length > 0) {
+      for (const b of yahooFxDaily.slice(-60)) {
+        if (b.close > 0) {
+          byMonth.set(b.date.slice(0, 7), { date: b.date, close: Number(b.close.toFixed(4)) });
+        }
+      }
+    }
+    byMonth.set(todayStr.slice(0, 7), { date: todayStr, close: Number(liveUsdEgp.toFixed(4)) });
+    const usdEgpHistory = Array.from(byMonth.values()).sort((a, b) => a.date.localeCompare(b.date));
+
     res.json({
-      cbeAndFx: archive.macroCbeFx,
+      cbeAndFx: syncedCbeAndFx,
+      cbePolicy,
       worldBank,
       worldBankStatus,
-      usdEgpHistory: usdEgpSeries.slice(-120),
+      usdEgpHistory,
     });
   });
 
@@ -1959,6 +2286,7 @@ async function startServer() {
     const profile = INTERNATIONAL_MARKETS[region] ?? INTERNATIONAL_MARKETS.EGX;
     const q = String(req.query.q ?? '').trim() || profile.newsQuery;
     const forceLive = String(req.query.live ?? '') === '1';
+    const bypassCache = String(req.query.refresh ?? '') === '1';
     const regionStocks = region === 'EGX' ? archive.stocks : profile.stocks;
 
     let articles: NewsArticle[] = [];
@@ -1972,7 +2300,7 @@ async function startServer() {
         q,
         regionStocks,
         egx0Manager,
-        { forceLive },
+        { forceLive, bypassCache },
       );
       articles = agg.articles;
       activeSources = agg.activeSources;
@@ -2026,9 +2354,14 @@ async function startServer() {
     }
 
     const stock = archive.stockMap.get(symbol);
+    const [bars, cbePolicy, liveComm, tvSession] = await Promise.all([
+      resolveSymbolBars(symbol, '1d').then((b) => b ?? []),
+      providerManager.fetchLiveCbePolicyRates().catch(() => null),
+      providerManager.fetchLiveCommoditiesAndFx().catch(() => null),
+      providerManager.fetchTradingViewEgxSession(30).catch(() => null),
+    ]);
     const egx30 = archive.barsByKey.get('EGX30.INDX:1d') ?? [];
     const egxLast = egx30[egx30.length - 1];
-    const bars = (await resolveSymbolBars(symbol, '1d')) ?? [];
     let indicatorSnippet = '';
     if (bars.length > 30) {
       const inds = computeFullIndicators(bars.slice(-120));
@@ -2037,11 +2370,14 @@ async function startServer() {
     }
 
     const contextSummary = {
-      asOfDate: archive.stocks[0]?.date ?? '2026-12-02',
-      egx30Close: egxLast?.close ?? null,
-      usdEgpRate: usdEgpMacro,
-      cbeDepositRatePct: 20,
-      cbeLendingRatePct: 21,
+      asOfDate: new Date().toISOString().slice(0, 10),
+      egx30Close: tvSession?.egx30Quote?.close ?? egxLast?.close ?? null,
+      egx70Close: tvSession?.egx70Quote?.close ?? null,
+      egx100Close: tvSession?.egx100Quote?.close ?? null,
+      usdEgpRate: liveComm?.usdEgp ?? cachedTickBase?.fx?.usdEgp ?? usdEgpMacro,
+      cbeDepositRatePct: cbePolicy?.depositRatePct ?? 20,
+      cbeLendingRatePct: cbePolicy?.lendingRatePct ?? 21,
+      cbePolicyDecisionDate: cbePolicy?.decisionDate ?? '2026-10-29',
       selectedStock: stock ?? null,
       technicalIndicators: indicatorSnippet || 'Snapshot EMA50/EMA200/RelVol available in selectedStock',
       topSectors: archive.sectors.slice(0, 5),
@@ -2121,10 +2457,14 @@ STRICT GROUNDING RULES:
         UK: schedules.UK.isOpen,
       };
 
-      // Only re-fetch open markets (or bootstrap all on initial startup)
+      // Only re-fetch open equities markets; refresh FX/Commodities periodically even off-hours so USD/EGP never drifts
       const isInitial = cachedTickBase === null;
+      const shouldSyncCommFx =
+        isInitial || commOpen || nowDate.getTime() - lastCommoditiesFetchMs > 30_000;
+      const needEgxIdxInit =
+        !cachedTickBase?.indices?.EGX70 || !cachedTickBase?.indices?.EGX100;
       const [comm, us, sa, uae, cn, hk, jp, inRes, ukRes, egxTv] = await Promise.all([
-        isInitial || commOpen ? providerManager.fetchLiveCommoditiesAndFx() : Promise.resolve(null),
+        shouldSyncCommFx ? providerManager.fetchLiveCommoditiesAndFx() : Promise.resolve(null),
         isInitial || marketOpenMap.US ? providerManager.fetchRegionalLiveMarketSnapshot('US', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.SA ? providerManager.fetchRegionalLiveMarketSnapshot('SA', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.UAE ? providerManager.fetchRegionalLiveMarketSnapshot('UAE', 45).catch(() => null) : Promise.resolve(null),
@@ -2133,8 +2473,11 @@ STRICT GROUNDING RULES:
         isInitial || marketOpenMap.JP ? providerManager.fetchRegionalLiveMarketSnapshot('JP', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.IN ? providerManager.fetchRegionalLiveMarketSnapshot('IN', 45).catch(() => null) : Promise.resolve(null),
         isInitial || marketOpenMap.UK ? providerManager.fetchRegionalLiveMarketSnapshot('UK', 45).catch(() => null) : Promise.resolve(null),
-        isInitial || marketOpenMap.EGX ? providerManager.fetchTradingViewEgxSession(320).catch(() => null) : Promise.resolve(null),
+        isInitial || marketOpenMap.EGX || needEgxIdxInit
+          ? providerManager.fetchTradingViewEgxSession(320).catch(() => null)
+          : Promise.resolve(null),
       ]);
+      if (comm) lastCommoditiesFetchMs = nowDate.getTime();
 
       const eqMap: LiveTickFrame['equities'] = { ...(cachedTickBase?.equities ?? {}) };
       if (isInitial || marketOpenMap.EGX) {
@@ -2202,8 +2545,14 @@ STRICT GROUNDING RULES:
       }
 
       const egxIdxClose =
-        egxTv?.egx30Quote?.close ?? archive.barsByKey.get('EGX30.INDX:1d')?.slice(-1)[0]?.close ?? 31450.25;
+        egxTv?.egx30Quote?.close ?? archive.barsByKey.get('EGX30.INDX:1d')?.slice(-1)[0]?.close ?? 49364;
       const egxIdxChg = egxTv?.egx30Quote?.changePercent ?? 0;
+      const egx70Close = egxTv?.egx70Quote?.close ?? cachedTickBase?.indices?.EGX70?.price ?? 15979.8;
+      const egx70Chg = egxTv?.egx70Quote?.changePercent ?? cachedTickBase?.indices?.EGX70?.changePct ?? 0;
+      const egx100Close = egxTv?.egx100Quote?.close ?? cachedTickBase?.indices?.EGX100?.price ?? 21485.2;
+      const egx100Chg = egxTv?.egx100Quote?.changePercent ?? cachedTickBase?.indices?.EGX100?.changePct ?? 0;
+      const tamayuzClose = egxTv?.tamayuzQuote?.close ?? cachedTickBase?.indices?.TAMAYUZ?.price ?? 44762.4;
+      const tamayuzChg = egxTv?.tamayuzQuote?.changePercent ?? cachedTickBase?.indices?.TAMAYUZ?.changePct ?? 0;
 
       const prevIndices = cachedTickBase?.indices;
       cachedTickBase = {
@@ -2217,6 +2566,21 @@ STRICT GROUNDING RULES:
             prevIndices?.EGX ?? { symbol: 'EGX30.INDX', name: 'EGX 30', price: egxIdxClose, changePct: egxIdxChg },
             { symbol: 'EGX30.INDX', name: 'EGX 30', price: egxIdxClose, changePct: egxIdxChg },
             isInitial || marketOpenMap.EGX,
+          ),
+          EGX70: mergeLiveQuoteIfMarketOpen(
+            prevIndices?.EGX70 ?? { symbol: 'EGX70.INDX', name: 'EGX 70 EWI', price: egx70Close, changePct: egx70Chg },
+            { symbol: 'EGX70.INDX', name: 'EGX 70 EWI', price: egx70Close, changePct: egx70Chg },
+            isInitial || marketOpenMap.EGX || Boolean(egxTv?.egx70Quote),
+          ),
+          EGX100: mergeLiveQuoteIfMarketOpen(
+            prevIndices?.EGX100 ?? { symbol: 'EGX100.INDX', name: 'EGX 100 EWI', price: egx100Close, changePct: egx100Chg },
+            { symbol: 'EGX100.INDX', name: 'EGX 100 EWI', price: egx100Close, changePct: egx100Chg },
+            isInitial || marketOpenMap.EGX || Boolean(egxTv?.egx100Quote),
+          ),
+          TAMAYUZ: mergeLiveQuoteIfMarketOpen(
+            prevIndices?.TAMAYUZ ?? { symbol: 'TAMAYUZ.INDX', name: 'Tamayuz', price: tamayuzClose, changePct: tamayuzChg },
+            { symbol: 'TAMAYUZ.INDX', name: 'Tamayuz', price: tamayuzClose, changePct: tamayuzChg },
+            isInitial || marketOpenMap.EGX || Boolean(egxTv?.tamayuzQuote),
           ),
           US: mergeLiveQuoteIfMarketOpen(
             prevIndices?.US ?? { symbol: 'SPX.INDX', name: 'S&P 500', price: us?.mainIndexClose ?? 6045.2, changePct: us?.mainIndexChangePct ?? 0.62 },
@@ -2259,31 +2623,36 @@ STRICT GROUNDING RULES:
             isInitial || marketOpenMap.UK,
           ),
         },
-        commodities: comm && (isInitial || commOpen) ? comm.quotes : cachedTickBase?.commodities ?? {},
-        fx:
-          comm && (isInitial || commOpen)
-            ? {
-                usdEgp: comm.usdEgp,
-                eurEgp: comm.eurEgp,
-                sarUsd: comm.sarUsd,
-                aedUsd: comm.aedUsd,
-                cnyUsd: comm.cnyUsd,
-                hkdUsd: comm.hkdUsd,
-                jpyUsd: comm.jpyUsd,
-                inrUsd: comm.inrUsd,
-                gbpUsd: comm.gbpUsd,
-              }
-            : cachedTickBase?.fx ?? {
-                usdEgp: 54.07,
-                eurEgp: 58.9,
-                sarUsd: 3.75,
-                aedUsd: 3.6725,
-                cnyUsd: 7.24,
-                hkdUsd: 7.834,
-                jpyUsd: 160.68,
-                inrUsd: 84.85,
-                gbpUsd: 0.77,
-              },
+        commodities: comm ? comm.quotes : cachedTickBase?.commodities ?? {},
+        fx: comm
+          ? {
+              usdEgp: comm.usdEgp,
+              eurEgp: comm.eurEgp,
+              gbpEgp: comm.gbpEgp,
+              sarEgp: comm.sarEgp,
+              aedEgp: comm.aedEgp,
+              sarUsd: comm.sarUsd,
+              aedUsd: comm.aedUsd,
+              cnyUsd: comm.cnyUsd,
+              hkdUsd: comm.hkdUsd,
+              jpyUsd: comm.jpyUsd,
+              inrUsd: comm.inrUsd,
+              gbpUsd: comm.gbpUsd,
+            }
+          : cachedTickBase?.fx ?? {
+              usdEgp: 54.09,
+              eurEgp: 57.95,
+              gbpEgp: 69.04,
+              sarEgp: 14.42,
+              aedEgp: 14.73,
+              sarUsd: 3.751,
+              aedUsd: 3.6725,
+              cnyUsd: 6.6712,
+              hkdUsd: 7.8286,
+              jpyUsd: 160.94,
+              inrUsd: 92.43,
+              gbpUsd: 0.784,
+            },
         equities: eqMap,
       };
     } catch {

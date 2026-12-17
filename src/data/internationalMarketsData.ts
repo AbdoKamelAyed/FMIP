@@ -29,7 +29,7 @@ export const INTERNATIONAL_MARKETS: Record<MarketRegion, MarketProfile> = {
     flag: '🇪🇬',
     currencyCode: 'EGP',
     exchangeName: 'The Egyptian Exchange (EGX)',
-    rateToUsd: 54.07,
+    rateToUsd: 53.96,
     mainIndexSymbol: 'EGX30.INDX',
     mainIndexName: 'EGX 30 Index',
     mainIndexClose: 31450.25,

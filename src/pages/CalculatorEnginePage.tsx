@@ -8,6 +8,7 @@ import { StocksCalculatorPanel } from '../components/calculators/StocksCalculato
 import { MetalsCalculatorPanel } from '../components/calculators/MetalsCalculatorPanel.tsx';
 import { apiFetchJson } from '../utils/apiClient.ts';
 import { downloadTextFile } from '../utils/formatters.ts';
+import { DEFAULT_SPOT_GOLD_USD, DEFAULT_USD_EGP } from '../engines/goldPricing.ts';
 import type { CommodityAsset, StockSnapshot } from '../shared/types.ts';
 
 type CalculatorDomain = 'ECONOMIC' | 'STOCKS' | 'METALS';
@@ -35,7 +36,7 @@ export const CalculatorEnginePage: React.FC = () => {
   const isAr = language === 'ar';
 
   const [fetchedCommodities, setFetchedCommodities] = useState<CommodityAsset[]>(COMMODITIES_DATA);
-  const [fetchedUsdEgp, setFetchedUsdEgp] = useState<number>(overview?.usdEgpRate ?? 54.07);
+  const [fetchedUsdEgp, setFetchedUsdEgp] = useState<number>(overview?.usdEgpRate ?? DEFAULT_USD_EGP);
 
   useEffect(() => {
     let active = true;
@@ -55,16 +56,16 @@ export const CalculatorEnginePage: React.FC = () => {
     };
   }, []);
 
-  const liveUsdEgp = liveTicks?.fx?.usdEgp ?? fetchedUsdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const liveUsdEgp = liveTicks?.fx?.usdEgp ?? fetchedUsdEgp ?? overview?.usdEgpRate ?? DEFAULT_USD_EGP;
 
   const spotRates = useMemo(() => {
     const map = new Map(fetchedCommodities.map((c) => [c.id, c.priceUsd]));
     const tickMap = liveTicks?.commodities ?? {};
     return {
-      gold: tickMap['gold-spot']?.priceUsd ?? map.get('gold-spot') ?? 2685.4,
-      silver: tickMap['silver-spot']?.priceUsd ?? map.get('silver-spot') ?? 31.85,
-      platinum: tickMap['platinum-spot']?.priceUsd ?? map.get('platinum-spot') ?? 948.5,
-      palladium: tickMap['palladium-spot']?.priceUsd ?? map.get('palladium-spot') ?? 982.0,
+      gold: tickMap['gold-spot']?.priceUsd ?? map.get('gold-spot') ?? DEFAULT_SPOT_GOLD_USD,
+      silver: tickMap['silver-spot']?.priceUsd ?? map.get('silver-spot') ?? 44.5,
+      platinum: tickMap['platinum-spot']?.priceUsd ?? map.get('platinum-spot') ?? 1380.0,
+      palladium: tickMap['palladium-spot']?.priceUsd ?? map.get('palladium-spot') ?? 1165.0,
     };
   }, [fetchedCommodities, liveTicks]);
 

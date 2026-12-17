@@ -335,20 +335,20 @@ export const VersionTimelinePage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Banner / Hero */}
-      <div className="relative overflow-hidden p-6 rounded-xl border border-sky-500/30 bg-gradient-to-r from-sky-950 via-slate-900 to-indigo-950 text-white shadow-lg space-y-4">
+      <div className="fmip-panel border-s-2 border-s-sky-500 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1.5 max-w-2xl">
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-sky-500 text-white flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 text-[10px] font-mono font-bold uppercase rounded bg-sky-600 text-white flex items-center gap-1">
                 <Sparkles className="w-3 h-3" />
                 {isAr ? 'الإصدار النشط v2.6.0' : 'Production Release v2.6.0'}
               </span>
-              <span className="text-xs font-mono text-emerald-400 flex items-center gap-1">
+              <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 {isAr ? 'مباشر ويعمل بكفاءة' : 'Verified & Fully Operational'}
               </span>
             </div>
-            <h1 className="text-xl md:text-2xl font-black text-white tracking-tight">
+            <h1 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white tracking-tight">
               {isAr ? (
                 <>
                   مركز تنزيل التطبيق وإصدارات GitHub{' '}
@@ -360,7 +360,7 @@ export const VersionTimelinePage: React.FC = () => {
                 'Application Downloads & GitHub Releases (.EXE & .APK)'
               )}
             </h1>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {isAr
                 ? 'نزّل حزم Windows (.exe) و Android (.apk) مباشرة من إصدارات GitHub Releases المرتبطة، أو حمّل حزمة التجهيز والربط التلقائي GitHub Actions لبناء ملفاتك بنقرة واحدة.'
                 : 'Download compiled Windows Desktop (.exe) and Android (.apk) installers directly from connected GitHub Releases, or grab the complete Electron + Capacitor + GitHub Actions Packaging Kit.'}

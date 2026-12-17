@@ -23,12 +23,17 @@ import { useFirebase } from '../contexts/FirebaseContext.tsx';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
 import { analyzePortfolioAndRisk } from '../engines/portfolioRisk.ts';
 import { buildStandaloneClosingReportHtml } from '../engines/closingReportExporter.ts';
+import {
+  generateAndDownloadClosingPdf,
+  generateAndDownloadGenericReportPdf,
+} from '../engines/pdfReportExporter.ts';
 import { translateSectorAr } from '../engines/newsParser.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import { QuickReportDownloadModal } from '../components/common/QuickReportDownloadModal.tsx';
+import { CoolSpinner } from '../components/common/CoolSpinner.tsx';
 import {
   downloadTextFile,
   formatCompactNumber,
@@ -56,11 +61,13 @@ export const ReportsPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     overview,
+    liveTicks,
     stocks,
     sectors,
     cbeAndFx,
     selectedSymbol,
     marketRegion,
+    theme,
     currency,
     language,
     setSelectedSymbol,
@@ -68,7 +75,7 @@ export const ReportsPage: React.FC = () => {
   } = useAppStore();
   const { portfolios, transactions, savedReports, saveReportSnapshot } = useFirebase();
   const isAr = language === 'ar';
-  const usdEgp = overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
 
   const [reportRegion, setReportRegion] = useState<MarketRegion>(marketRegion);
   const [reportType, setReportType] = useState<ReportType>('DAILY_CONCLUSION');
@@ -76,6 +83,8 @@ export const ReportsPage: React.FC = () => {
   const [loadingReport, setLoadingReport] = useState(false);
   const [stocksFilter, setStocksFilter] = useState('');
   const [quickModalOpen, setQuickModalOpen] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<{ lang: LanguageCode; pct: number } | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<string | null>(null);
 
   const [globalDigest, setGlobalDigest] = useState<DailySessionReportPayload[]>([]);
   const [loadingDigest, setLoadingDigest] = useState(false);
@@ -180,16 +189,24 @@ export const ReportsPage: React.FC = () => {
   const sectorDispersionOption = useMemo(() => {
     const secs = (sessionReport?.sectors ?? sectors).slice(0, 10);
     if (secs.length === 0) return null;
+    const isDark = theme === 'dark';
+    const labelColor = isDark ? '#CBD5E1' : '#334155';
+    const splitColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
     const sorted = [...secs].sort((a, b) => b.weightedChange1dPct - a.weightedChange1dPct);
     return {
       tooltip: { trigger: 'axis' as const },
       grid: { left: 132, right: 24, top: 14, bottom: 28 },
-      xAxis: { type: 'value' as const, axisLabel: { formatter: '{value}%', fontSize: 10 } },
+      xAxis: {
+        type: 'value' as const,
+        axisLabel: { formatter: '{value}%', fontSize: 10, color: labelColor },
+        splitLine: { lineStyle: { color: splitColor } },
+      },
       yAxis: {
         type: 'category' as const,
         inverse: true,
         data: sorted.map((s) => s.sector),
-        axisLabel: { fontSize: 10, width: 122, overflow: 'truncate' as const },
+        axisLabel: { fontSize: 10, width: 122, overflow: 'truncate' as const, color: labelColor },
+        axisLine: { lineStyle: { color: splitColor } },
       },
       series: [
         {
@@ -201,19 +218,28 @@ export const ReportsPage: React.FC = () => {
         },
       ],
     };
-  }, [sessionReport?.sectors, sectors]);
+  }, [sessionReport?.sectors, sectors, theme]);
 
   // ECharts Option 3: Top Active / Top Gainers Bar
   const mostActiveChartOption = useMemo(() => {
     const list = sessionReport?.mostActive ?? [];
     if (list.length === 0) return null;
+    const isDark = theme === 'dark';
+    const labelColor = isDark ? '#CBD5E1' : '#334155';
+    const splitColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
     return {
       tooltip: { trigger: 'axis' as const },
       grid: { left: 60, right: 20, top: 24, bottom: 32 },
-      xAxis: { type: 'category' as const, data: list.map((r) => r.code), axisLabel: { fontSize: 10 } },
+      xAxis: {
+        type: 'category' as const,
+        data: list.map((r) => r.code),
+        axisLabel: { fontSize: 10, color: labelColor },
+        axisLine: { lineStyle: { color: splitColor } },
+      },
       yAxis: {
         type: 'value' as const,
-        axisLabel: { fontSize: 10, formatter: (v: number) => formatCompactNumber(v) },
+        axisLabel: { fontSize: 10, color: labelColor, formatter: (v: number) => formatCompactNumber(v) },
+        splitLine: { lineStyle: { color: splitColor } },
       },
       series: [
         {
@@ -226,22 +252,41 @@ export const ReportsPage: React.FC = () => {
         },
       ],
     };
-  }, [sessionReport?.mostActive]);
+  }, [sessionReport?.mostActive, theme]);
 
   // ECharts Option 4: All 9 Markets Global Daily Digest Comparison
   const globalDigestBarOption = useMemo(() => {
     if (globalDigest.length === 0) return null;
+    const isDark = theme === 'dark';
+    const labelColor = isDark ? '#CBD5E1' : '#334155';
+    const splitColor = isDark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.08)';
     return {
       tooltip: { trigger: 'axis' as const },
-      legend: { top: 0, textStyle: { color: '#94A3B8' } },
+      legend: { top: 0, textStyle: { color: labelColor } },
       grid: { left: 48, right: 20, top: 34, bottom: 30 },
       xAxis: {
         type: 'category' as const,
+        axisLabel: { color: labelColor },
+        axisLine: { lineStyle: { color: splitColor } },
         data: globalDigest.map((d) => `${INTERNATIONAL_MARKETS[d.region ?? 'EGX'].flag} ${d.region}`),
       },
       yAxis: [
-        { type: 'value' as const, name: 'Index %', axisLabel: { formatter: '{value}%' } },
-        { type: 'value' as const, name: 'Breadth %', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
+        {
+          type: 'value' as const,
+          name: 'Index %',
+          nameTextStyle: { color: labelColor },
+          axisLabel: { formatter: '{value}%', color: labelColor },
+          splitLine: { lineStyle: { color: splitColor } },
+        },
+        {
+          type: 'value' as const,
+          name: 'Breadth %',
+          min: 0,
+          max: 100,
+          nameTextStyle: { color: labelColor },
+          axisLabel: { formatter: '{value}%', color: labelColor },
+          splitLine: { show: false },
+        },
       ],
       series: [
         {
@@ -261,7 +306,7 @@ export const ReportsPage: React.FC = () => {
         },
       ],
     };
-  }, [globalDigest]);
+  }, [globalDigest, theme]);
 
   const exportPayload = useMemo<{
     title: string;
@@ -320,7 +365,7 @@ export const ReportsPage: React.FC = () => {
     if (reportType === 'ECONOMIC') {
       return {
         title: `Macroeconomic & FX Intelligence Brief (${date})`,
-        summary: `USD/EGP spot: ${(overview?.usdEgpRate ?? 54.07).toFixed(2)} EGP. Gold 24K/g: ${cbeAndFx.find((m) => m.name.includes('24K'))?.value ?? '—'} EGP.`,
+        summary: `USD/EGP spot: ${usdEgp.toFixed(2)} EGP. Gold 24K/g: ${cbeAndFx.find((m) => m.name.includes('24K'))?.value ?? '—'} EGP.`,
         rows: cbeAndFx as unknown as Record<string, unknown>[],
       };
     }
@@ -386,6 +431,44 @@ export const ReportsPage: React.FC = () => {
       JSON.stringify({ exportPayload, sessionReport }, null, 2),
       'application/json',
     );
+  };
+
+  const handleDownloadPdfReport = async (targetLang: LanguageCode) => {
+    if (pdfProgress) return;
+    setPdfNotice(null);
+    setPdfProgress({ lang: targetLang, pct: 5 });
+    try {
+      let filename = '';
+      if (isDailyView && sessionReport) {
+        filename = await generateAndDownloadClosingPdf(
+          sessionReport,
+          { lang: targetLang, currency, usdEgp },
+          (pct) => setPdfProgress({ lang: targetLang, pct }),
+        );
+      } else {
+        filename = await generateAndDownloadGenericReportPdf(
+          {
+            title: exportPayload.title,
+            summary: exportPayload.summary,
+            region: reportRegion,
+            reportType,
+            lang: targetLang,
+            rows: exportPayload.rows,
+          },
+          (pct) => setPdfProgress({ lang: targetLang, pct }),
+        );
+      }
+      setPdfNotice(
+        isAr ? `تم تنزيل ملف PDF: ${filename}` : `Downloaded PDF report: ${filename}`,
+      );
+      setTimeout(() => setPdfNotice(null), 3500);
+    } catch {
+      setPdfNotice(
+        isAr ? 'تعذر إنشاء ملف PDF الآن، حاول مرة أخرى.' : 'Failed to render PDF report.',
+      );
+    } finally {
+      setPdfProgress(null);
+    }
   };
 
   const handleDownloadStandaloneClosingReport = (targetLang: LanguageCode) => {
@@ -475,26 +558,26 @@ export const ReportsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Hero Quick Reports & Equities Download Deck */}
-      <div className="p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-900 via-[#0c1322] to-slate-950 text-white shadow-xl space-y-4 no-print">
+      {/* Hero Quick Reports & PDF Executive Download Deck */}
+      <div className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800/90 bg-slate-900 dark:bg-[#080E1B] text-white space-y-4 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-sky-500/20 text-sky-400 border border-sky-500/30 shrink-0">
+            <div className="p-2.5 rounded-lg bg-sky-500/15 text-sky-400 border border-sky-500/25 shrink-0">
               <Download className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold tracking-tight">
-                  {isAr ? 'مركز تحميل تقارير الإغلاق الشاملة والبيانات' : 'Closing Reports & Listed Equities Download Center'}
+                  {isAr ? 'مركز تصدير تقارير الإغلاق التنفيذية (.PDF)' : 'Executive Closing Reports & PDF Export Deck'}
                 </h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-sky-500/20 text-sky-300 font-bold border border-sky-500/30">
+                <span className="text-xs font-mono text-sky-400 font-semibold">
                   {regionProfile.flag} {reportRegion}
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isAr
-                  ? 'تقارير جاهزة للطباعة والتنزيل فور إغلاق الجلسة، تشمل كافة الأسهم والمعادن والنفط والأخبار المحققة'
-                  : 'Ready-to-download reports after session close covering all listed equities, metals, oil, and verified market news'}
+                  ? 'ملفات PDF منسقة متعددة الصفحات جاهزة فوراً بالعربية والإنجليزية، إضافة لملفات Excel CSV و HTML'
+                  : 'Prepared multi-page A4 PDF dossiers in English LTR & Arabic RTL, plus Excel CSV & HTML bundles'}
               </p>
             </div>
           </div>
@@ -502,62 +585,79 @@ export const ReportsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setQuickModalOpen(true)}
-              className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold shadow flex items-center gap-1.5 transition active:scale-95"
+              className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>{isAr ? 'نافذة التحميل الشاملة' : 'Download Center Modal'}</span>
+              <span>{isAr ? 'نافذة التصدير الشاملة' : 'Export Modal'}</span>
             </button>
           </div>
         </div>
 
+        {(pdfProgress || pdfNotice) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-sky-500/30 bg-sky-500/10 text-xs text-sky-200">
+            {pdfProgress ? (
+              <div className="flex items-center gap-2">
+                <CoolSpinner size="xs" variant="cyber" />
+                <span>
+                  {pdfProgress.lang === 'ar'
+                    ? `جاري تصدير ملف PDF العربي... (${pdfProgress.pct}%)`
+                    : `Generating designed PDF pages... (${pdfProgress.pct}%)`}
+                </span>
+              </div>
+            ) : (
+              <span>{pdfNotice}</span>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Card 1: English HTML Closing Report */}
+          {/* Card 1: English Executive PDF */}
           <button
             type="button"
-            onClick={() => handleDownloadStandaloneClosingReport('en')}
-            disabled={!sessionReport}
-            className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
+            onClick={() => void handleDownloadPdfReport('en')}
+            disabled={(!sessionReport && isDailyView) || Boolean(pdfProgress)}
+            className="p-3.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/15 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-emerald-400" />
-                <span>English Closing Report</span>
+                <span>English Executive PDF</span>
               </span>
-              <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/20 px-1.5 py-0.5 rounded">
-                HTML / PDF
+              <span className="text-[10px] font-mono font-bold text-emerald-400">
+                A4 .PDF
               </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
-              Complete universe table, commodities, and verified news in clean LTR styling.
+              Cover banner, KPIs, metals/oils, sector flows, paginated equities & news brief.
             </p>
             <div className="text-xs font-semibold text-emerald-400 flex items-center gap-1 pt-1">
-              <Download className="w-3 h-3 group-hover:translate-y-0.5 transition-transform" />
-              <span>Download Report (EN)</span>
+              <Download className="w-3 h-3" />
+              <span>Download PDF (EN)</span>
             </div>
           </button>
 
-          {/* Card 2: Arabic RTL Closing Report */}
+          {/* Card 2: Arabic RTL Executive PDF */}
           <button
             type="button"
-            onClick={() => handleDownloadStandaloneClosingReport('ar')}
-            disabled={!sessionReport}
-            className="p-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
+            onClick={() => void handleDownloadPdfReport('ar')}
+            disabled={(!sessionReport && isDailyView) || Boolean(pdfProgress)}
+            className="p-3.5 rounded-lg border border-indigo-500/30 bg-indigo-500/5 hover:bg-indigo-500/15 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5 text-indigo-400" />
-                <span>تقرير الإغلاق الشامل (عربي)</span>
+                <span>تقرير PDF عربي متكامل</span>
               </span>
-              <span className="text-[10px] font-mono font-bold text-indigo-400 bg-indigo-500/20 px-1.5 py-0.5 rounded">
-                RTL / تجوال
+              <span className="text-[10px] font-mono font-bold text-indigo-300">
+                RTL .PDF
               </span>
             </div>
             <p className="text-[11px] text-slate-300 leading-snug">
-              تقرير مفصل باللغة العربية بخط تجوال مع جدول كافة الأسهم والمعادن والأخبار.
+              تقرير PDF مصمم بالكامل بخط تجوال مع المؤشرات وكافة الأسهم والمعادن والأخبار.
             </p>
             <div className="text-xs font-semibold text-indigo-400 flex items-center gap-1 pt-1">
-              <Download className="w-3 h-3 group-hover:translate-y-0.5 transition-transform" />
-              <span>تحميل التقرير (عربي)</span>
+              <Download className="w-3 h-3" />
+              <span>تحميل ملف PDF (عربي)</span>
             </div>
           </button>
 
@@ -566,14 +666,14 @@ export const ReportsPage: React.FC = () => {
             type="button"
             onClick={handleDownloadAllStocksCsv}
             disabled={!sessionReport || !sessionReport.allStocks?.length}
-            className="p-3 rounded-xl border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
+            className="p-3.5 rounded-lg border border-sky-500/30 bg-sky-500/5 hover:bg-sky-500/15 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
                 <span>{isAr ? 'كافة أسهم السوق (.CSV)' : 'All Listed Equities (.CSV)'}</span>
               </span>
-              <span className="text-[10px] font-mono font-bold text-sky-400 bg-sky-500/20 px-1.5 py-0.5 rounded">
+              <span className="text-[10px] font-mono font-bold text-sky-400">
                 EXCEL
               </span>
             </div>
@@ -581,7 +681,7 @@ export const ReportsPage: React.FC = () => {
               {isAr ? 'أسعار الإغلاق ونسب التغير والسيولة والحجم لكافة شركات السوق.' : 'Full prices, 1D changes, volume and dollar turnover for all stocks.'}
             </p>
             <div className="text-xs font-semibold text-sky-400 flex items-center gap-1 pt-1">
-              <Download className="w-3 h-3 group-hover:translate-y-0.5 transition-transform" />
+              <Download className="w-3 h-3" />
               <span>{isAr ? 'تصدير الأسهم' : 'Export Equities'}</span>
             </div>
           </button>
@@ -591,14 +691,14 @@ export const ReportsPage: React.FC = () => {
             type="button"
             onClick={handleDownloadSectorsCsv}
             disabled={!sessionReport || !sessionReport.sectors?.length}
-            className="p-3 rounded-xl border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
+            className="p-3.5 rounded-lg border border-purple-500/30 bg-purple-500/5 hover:bg-purple-500/15 text-start flex flex-col justify-between gap-2 transition group disabled:opacity-50"
           >
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-white flex items-center gap-1.5">
                 <FileSpreadsheet className="w-3.5 h-3.5 text-purple-400" />
                 <span>{isAr ? 'سيولة القطاعات (.CSV)' : 'Sector Dispersion (.CSV)'}</span>
               </span>
-              <span className="text-[10px] font-mono font-bold text-purple-400 bg-purple-500/20 px-1.5 py-0.5 rounded">
+              <span className="text-[10px] font-mono font-bold text-purple-400">
                 CSV
               </span>
             </div>
@@ -606,7 +706,7 @@ export const ReportsPage: React.FC = () => {
               {isAr ? 'الأداء المرجح لكل قطاع والسيولة وعدد الأسهم الصاعدة والهابطة.' : 'Weighted sector returns, net turnover, and advancer/decliner count.'}
             </p>
             <div className="text-xs font-semibold text-purple-400 flex items-center gap-1 pt-1">
-              <Download className="w-3 h-3 group-hover:translate-y-0.5 transition-transform" />
+              <Download className="w-3 h-3" />
               <span>{isAr ? 'تصدير القطاعات' : 'Export Sectors'}</span>
             </div>
           </button>
@@ -614,14 +714,14 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Control Header & 9-Market Selector */}
-      <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-xl space-y-3 no-print">
+      <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1424] rounded-xl space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={reportType}
               onChange={(e) => setReportType(e.target.value as ReportType)}
               aria-label="Report template"
-              className="px-3 py-1.5 text-xs font-medium rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0F172A]"
+              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#060A13]"
             >
               <option value="DAILY_CONCLUSION">
                 {isAr ? '0. تقرير الإغلاق اليومي الشامل (الأسهم والمعادن والأخبار)' : '0. Post-Market Closing Report (Stocks, Metals & News)'}
@@ -667,31 +767,29 @@ export const ReportsPage: React.FC = () => {
               type="button"
               onClick={refreshActiveReport}
               disabled={loadingReport}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingReport ? 'animate-spin' : ''}`} />
               <span>{isAr ? 'تحديث' : 'Refresh'}</span>
             </button>
-            {sessionReport && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadStandaloneClosingReport('en')}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'تحميل النسخة الإنجليزية' : 'English Report (HTML/PDF)'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadStandaloneClosingReport('ar')}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded hover:bg-indigo-700 font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'تحميل النسخة العربية' : 'Arabic Report (RTL)'}</span>
-                </button>
-              </>
-            )}
+            <button
+              type="button"
+              disabled={Boolean(pdfProgress)}
+              onClick={() => void handleDownloadPdfReport('en')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 font-semibold disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isAr ? 'PDF إنجليزي' : 'Download PDF (EN)'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(pdfProgress)}
+              onClick={() => void handleDownloadPdfReport('ar')}
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-semibold disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{isAr ? 'PDF عربي' : 'Download PDF (AR)'}</span>
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -702,35 +800,35 @@ export const ReportsPage: React.FC = () => {
                   summary: exportPayload.summary,
                 })
               }
-              className="inline-flex items-center gap-1 px-3 py-1.5 bg-sky-600 text-white rounded hover:bg-sky-700 font-medium"
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-sky-600 text-white rounded-lg hover:bg-sky-700 font-medium"
             >
               <Save className="w-3.5 h-3.5" /> {isAr ? 'حفظ' : 'Save'}
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              <Download className="w-3.5 h-3.5" /> CSV
+              CSV
             </button>
             <button
               type="button"
               onClick={handleExportJson}
-              className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               JSON
             </button>
             <button
               type="button"
               onClick={handleExportHtml}
-              className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               HTML
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Printer className="w-3.5 h-3.5" /> {isAr ? 'طباعة' : 'Print'}
             </button>
@@ -785,19 +883,19 @@ export const ReportsPage: React.FC = () => {
       {/* ALL 9 MARKETS GLOBAL DAILY DIGEST */}
       {reportType === 'GLOBAL_9_DIGEST' ? (
         <div className="space-y-6">
-          <div className="p-5 rounded-xl bg-gradient-to-r from-indigo-950 via-slate-900 to-sky-950 text-white border border-indigo-500/30 flex flex-wrap items-center justify-between gap-4">
+          <div className="fmip-panel border-s-2 border-s-sky-500 p-4 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="text-[11px] font-mono uppercase tracking-wider text-sky-300">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-sky-600 dark:text-sky-400">
                 {isAr ? 'التقرير اليومي التلقائي الشامل' : 'AUTOMATED 9-MARKET DAILY EXECUTIVE DIGEST'}
               </div>
-              <h2 className="text-lg font-bold mt-1">
+              <h2 className="text-base font-bold mt-1 text-slate-900 dark:text-white">
                 {isAr
                   ? 'مقارنة الأداء اليومي واتساع السيولة عبر البورصات العالمية التسع'
                   : 'Cross-Exchange Daily Performance, Breadth & Sector Leadership'}
               </h2>
             </div>
             {loadingDigest && (
-              <span className="text-xs font-mono text-sky-300 flex items-center gap-1.5">
+              <span className="text-xs font-mono text-sky-500 flex items-center gap-1.5">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Syncing 9 exchanges...
               </span>
             )}
@@ -892,18 +990,18 @@ export const ReportsPage: React.FC = () => {
       ) : isDailyView && sessionReport ? (
         <div className="space-y-6">
           {/* Designed Executive Daily Report Header */}
-          <div className="p-5 rounded-xl bg-gradient-to-r from-slate-900 via-slate-900 to-sky-950 text-white border border-sky-500/30 shadow-md space-y-3">
+          <div className="fmip-panel border-s-2 border-s-sky-500 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-400">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-sky-600 dark:text-sky-400">
                   <span>
                     {regionProfile.flag} {sessionReport.exchangeName ?? regionProfile.exchangeName} · {sessionReport.conclusion.date}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded font-semibold ${
                       sessionReport.isAfterClose
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30'
                     }`}
                   >
                     {isAr
@@ -913,25 +1011,26 @@ export const ReportsPage: React.FC = () => {
                         (sessionReport.isAfterClose ? 'Post-Market Closing Verified' : 'Intraday Snapshot')}
                   </span>
                 </div>
-                <h2 className="text-lg font-bold mt-1">
+                <h2 className="text-base font-bold mt-1 text-slate-900 dark:text-white">
                   {isAr ? sessionReport.conclusion.regimeLabelAr : sessionReport.conclusion.regimeLabelEn}
                 </h2>
               </div>
-              <div className="flex items-center gap-2 text-xs font-mono">
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
                 <span
                   className={`px-2.5 py-1 rounded border font-semibold ${
                     (sessionReport.benchmarkChangePct ?? 0) >= 0
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/35'
+                      : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/35'
                   }`}
                 >
                   {sessionReport.benchmarkName ?? regionProfile.mainIndexName}:{' '}
                   {sessionReport.benchmarkClose?.toLocaleString('en-US', { maximumFractionDigits: 2 }) ?? '—'}{' '}
-                  ({formatSignedPct(sessionReport.benchmarkChangePct ?? 0)})
+                  ({(sessionReport.benchmarkChangePct ?? 0) >= 0 ? '▲ ' : '▼ '}
+                  {formatSignedPct(sessionReport.benchmarkChangePct ?? 0)})
                 </span>
               </div>
             </div>
-            <p className="text-xs text-slate-200 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {isAr ? sessionReport.conclusion.headlineAr : sessionReport.conclusion.headlineEn}
             </p>
           </div>

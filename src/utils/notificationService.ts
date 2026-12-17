@@ -24,7 +24,7 @@ const STORAGE_KEY = 'fmip_notifications_v1';
 const PREFS_STORAGE_KEY = 'fmip_notification_prefs_v1';
 
 const DEFAULT_PREFS: NotificationPrefs = {
-  soundEnabled: true,
+  soundEnabled: false,
   autoBreakingNews: true,
   autoMarketAlerts: true,
 };
@@ -73,49 +73,16 @@ export function buildNotificationPayload(
       requireInteraction: input.requireInteraction ?? false,
       vibrate: [140, 60, 140],
       data: { url: normalizedTarget },
-      silent: false,
+      silent: true,
     },
   };
 }
 
-// Sound chime synthesizer using Web Audio API
+// Notification audio chime is cancelled platform-wide to avoid unsolicited sound alerts
+// and browser AudioContext autoplay warnings.
 export function playNotificationSound(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const AudioContextClass =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-    const now = ctx.currentTime;
-
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(587.33, now);
-    osc1.frequency.exponentialRampToValueAtTime(880, now + 0.12);
-
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(880, now);
-    osc2.frequency.exponentialRampToValueAtTime(1174.66, now + 0.18);
-
-    gainNode.gain.setValueAtTime(0.001, now);
-    gainNode.gain.linearRampToValueAtTime(0.2, now + 0.04);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
-
-    osc1.connect(gainNode);
-    osc2.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    osc1.start(now);
-    osc2.start(now + 0.05);
-    osc1.stop(now + 0.36);
-    osc2.stop(now + 0.36);
-  } catch {
-    // Ignore audio autoplay restrictions gracefully
-  }
+  // Intentionally silent: notification audio chime disabled per user preference.
+  return;
 }
 
 export function loadNotificationPrefs(): NotificationPrefs {
@@ -204,10 +171,6 @@ export async function dispatchDesktopNotification(
   title: string,
   options?: DispatchNotificationOptions,
 ): Promise<boolean> {
-  if (options?.sound !== false) {
-    playNotificationSound();
-  }
-
   if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
     return false;
   }
@@ -280,10 +243,9 @@ export async function pushAppNotificationAndDispatch(
       body: item.body,
       tag: `fmip-${item.category.toLowerCase()}`,
       url: item.link || '/',
-      sound: opts?.sound,
+      sound: false,
+      silent: true,
     });
-  } else if (opts?.sound) {
-    playNotificationSound();
   }
 
   return item;
@@ -411,15 +373,15 @@ export async function dispatchClosingReportNotification(
       category: 'MARKET_ALERT',
       link: '/reports',
     },
-    { sound: true },
+    { sound: false },
   );
 }
 
 export async function sendImmediateTestAlert(isAr = false): Promise<boolean> {
-  const title = isAr ? '🔔 تنبيه FMIP: إشعارات النظام نشطة' : '🔔 FMIP Alert: System Notifications Active';
+  const title = isAr ? 'تنبيه FMIP: إشعارات النظام نشطة (صامت)' : 'FMIP Alert: Silent Notifications Active';
   const body = isAr
-    ? 'تم التحقق من تشغيل خدمة الإشعارات على جهازك بكفاءة مع التنبيه الصوتي والاهتزاز.'
-    : 'System notifications verified with audio chime and vibration on your device.';
+    ? 'تم التحقق من تشغيل خدمة الإشعارات الصامتة على جهازك بكفاءة بدون نغمة صوتية مزعجة.'
+    : 'Silent notification delivery verified cleanly on your device with audio chime muted.';
 
   await pushAppNotificationAndDispatch(
     {
@@ -430,7 +392,7 @@ export async function sendImmediateTestAlert(isAr = false): Promise<boolean> {
       category: 'PLATFORM_UPDATE',
       link: '/',
     },
-    { sound: true },
+    { sound: false },
   );
   return true;
 }

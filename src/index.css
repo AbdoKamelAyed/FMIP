@@ -2,14 +2,59 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: 'Tajawal', 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Tajawal', 'Cairo', 'Plus Jakarta Sans', ui-monospace, system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Tajawal', 'Cairo', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   :root {
-    --font-sans: 'Tajawal', 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'Tajawal', 'Cairo', 'Plus Jakarta Sans', ui-monospace, system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Tajawal', 'Cairo', system-ui, -apple-system, sans-serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Light Institutional Neutral Surface Hierarchy */
+    --surface-canvas: #f3f5f8;
+    --surface-panel: #ffffff;
+    --surface-elevated: #eceff4;
+    --surface-hover: #e5e9f0;
+    --border-hairline: rgba(15, 23, 42, 0.11);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --accent-info: #0284c7;
+
+    /* Configurable Workstation Density Tokens (default: standard) */
+    --ws-pad: 0.875rem;
+    --ws-gap: 0.875rem;
+    --ws-cell-y: 0.45rem;
+  }
+
+  .dark {
+    /* Charcoal Institutional Dark Surface Hierarchy */
+    --surface-canvas: #0b0d10;
+    --surface-panel: #12151a;
+    --surface-elevated: #171b22;
+    --surface-hover: #1d222b;
+    --border-hairline: rgba(255, 255, 255, 0.085);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --accent-info: #38bdf8;
+  }
+
+  html[data-density="compact"] {
+    --ws-pad: 0.55rem;
+    --ws-gap: 0.55rem;
+    --ws-cell-y: 0.28rem;
+  }
+
+  html[data-density="standard"] {
+    --ws-pad: 0.875rem;
+    --ws-gap: 0.875rem;
+    --ws-cell-y: 0.45rem;
+  }
+
+  html[data-density="expanded"] {
+    --ws-pad: 1.15rem;
+    --ws-gap: 1.15rem;
+    --ws-cell-y: 0.65rem;
   }
 
   html,
@@ -19,6 +64,8 @@
     width: 100%;
     position: relative;
     font-family: var(--font-sans);
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -29,9 +76,7 @@
   textarea,
   table,
   th,
-  td,
-  code,
-  pre {
+  td {
     font-family: inherit;
   }
 
@@ -51,13 +96,74 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .font-mono {
-    font-family: var(--font-sans);
+  .font-mono,
+  code,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  html[dir="rtl"] .font-mono {
+    font-family: 'IBM Plex Mono', 'Tajawal', 'Cairo', monospace;
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom clean scrollbars */
+@layer components {
+  /* Clean flat charcoal workstation canvas — zero visual clutter */
+  .fmip-canvas-grid,
+  .fmip-workstation-canvas {
+    background-color: var(--surface-canvas);
+  }
+
+  .fmip-panel {
+    background-color: var(--surface-panel);
+    border: 1px solid var(--border-hairline);
+    border-radius: 0.375rem;
+    transition: border-color 140ms ease;
+  }
+
+  .fmip-panel:hover {
+    border-color: rgba(56, 189, 248, 0.28);
+  }
+
+  .fmip-kpi {
+    background-color: var(--surface-panel);
+    border: 1px solid var(--border-hairline);
+    border-radius: 0.375rem;
+    padding: var(--ws-pad);
+    transition: border-color 140ms ease;
+  }
+
+  .fmip-kpi:hover {
+    border-color: rgba(56, 189, 248, 0.35);
+  }
+
+  .ws-density-pad {
+    padding: var(--ws-pad);
+  }
+
+  .ws-density-gap {
+    gap: var(--ws-gap);
+  }
+
+  .ws-table-row td {
+    padding-top: var(--ws-cell-y);
+    padding-bottom: var(--ws-cell-y);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Crisp narrow scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -19,7 +19,6 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
-  Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
@@ -28,7 +27,8 @@ import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
 import { NewsSummarizerModal } from '../components/common/NewsSummarizerModal.tsx';
 import { REGIONAL_VERIFIED_SOURCES } from '../data/newsSourcesData.ts';
-import { SECTOR_ARABIC_NAMES } from '../engines/newsParser.ts';
+import { formatNewsTimestamp, SECTOR_ARABIC_NAMES } from '../engines/newsParser.ts';
+import { mergeRelatedNewsCoverage } from '../engines/workstationEngine.ts';
 import {
   sortAndFilterNewsArticles,
   type NewsSortOption,
@@ -36,7 +36,6 @@ import {
 } from '../engines/newsFilterSort.ts';
 import {
   loadNotificationPrefs,
-  playNotificationSound,
   pushAppNotificationAndDispatch,
 } from '../utils/notificationService.ts';
 import type { MarketRegion } from '../shared/types.ts';
@@ -152,7 +151,6 @@ export const NewsIntelligencePage: React.FC = () => {
   const [sourcesModalOpen, setSourcesModalOpen] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [countdown, setCountdown] = useState(4);
-  const [audioChimeEnabled, setAudioChimeEnabled] = useState(true);
 
   const pollInFlightRef = useRef(false);
   const latestQueryRef = useRef(query);
@@ -160,11 +158,9 @@ export const NewsIntelligencePage: React.FC = () => {
   const prevTopHeadlineRef = useRef<string | null>(null);
   const seenIdsRef = useRef<Set<string>>(new Set());
   const initializedFeedRegionRef = useRef<MarketRegion | null>(null);
-  const audioEnabledRef = useRef(audioChimeEnabled);
 
   latestQueryRef.current = query;
   latestRegionRef.current = marketRegion;
-  audioEnabledRef.current = audioChimeEnabled;
 
   // Sync default search query on region switch
   useEffect(() => {
@@ -221,15 +217,12 @@ export const NewsIntelligencePage: React.FC = () => {
             category: 'BREAKING_NEWS',
             link: '/news',
           },
-          { sound: audioEnabledRef.current && prefs.soundEnabled },
+          { sound: false },
         );
       }
     }
 
     const topId = news[0]?.title ?? null;
-    if (topId && prevTopHeadlineRef.current && prevTopHeadlineRef.current !== topId && audioEnabledRef.current) {
-      playNotificationSound();
-    }
     if (topId) prevTopHeadlineRef.current = topId;
   }, [news, marketRegion]);
 
@@ -259,11 +252,8 @@ export const NewsIntelligencePage: React.FC = () => {
   }, [autoRefreshEnabled, refreshNews]);
 
   const runFetch = (nextQuery: string) => {
-    if (audioChimeEnabled) {
-      playNotificationSound();
-    }
     setCountdown(4);
-    void refreshNews(nextQuery, marketRegion, { live: true });
+    void refreshNews(nextQuery, marketRegion, { live: true, refresh: true });
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -293,6 +283,11 @@ export const NewsIntelligencePage: React.FC = () => {
         sortBy,
       }),
     [news, sentimentFilter, sourceCategoryFilter, sectorFilter, symbolFilter, timeWindow, instantTextFilter, sortBy],
+  );
+
+  const mergedNews = useMemo(
+    () => mergeRelatedNewsCoverage(filtered, newsLastUpdated),
+    [filtered, newsLastUpdated],
   );
 
   const hasActiveLocalFilters =
@@ -357,27 +352,26 @@ export const NewsIntelligencePage: React.FC = () => {
   const globalCount = verifiedSources.filter((s) => s.category === 'global').length;
 
   return (
-    <div className="space-y-6">
-      {/* Wall Street Direct Alert & Market Hub Banner */}
-      <div className="p-4 border border-sky-500/30 bg-gradient-to-r from-sky-950 via-slate-900 to-indigo-950 text-white rounded-xl flex flex-wrap items-center justify-between gap-4 shadow-md">
+    <div className="space-y-4">
+      {/* Institutional News Hub Header (Solid Charcoal Surface, Zero Gradient) */}
+      <div className="fmip-panel border-s-2 border-s-sky-500 p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-lg bg-sky-500/20 text-sky-400">
-            <Radio className="w-5 h-5 animate-pulse" />
+          <div className="p-2 rounded bg-[var(--surface-elevated)] border border-[var(--border-hairline)] text-sky-500">
+            <Radio className="w-5 h-5" />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-black text-white">
+              <span className="text-sm font-bold text-slate-900 dark:text-white">
                 {regionProfile.flag} {isAr ? regionProfile.countryNameAr || regionProfile.countryName : regionProfile.countryName} — {regionProfile.exchangeName}
               </span>
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 rounded-full flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                {isAr ? 'بث مباشر لحظي' : 'INSTANT LIVE FEED'}
+              <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 rounded flex items-center gap-1">
+                {isAr ? 'بث مباشر لحظي' : 'LIVE WIRE'}
               </span>
             </div>
-            <p className="text-xs text-slate-300">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               {isAr
-                ? 'رصد متصل لأكثر من 30 مصدراً إخبارياً ورسمياً وحكومياً (SEC، الفيدرالي، الصحف المحلية، والوكالات العالمية).'
-                : 'Aggregating 30+ verified regulatory, domestic market, and global media feeds in real time.'}
+                ? 'رصد متصل لأكثر من 30 مصدراً إخبارياً ورسمياً وحكومياً مع دمج التغطية المكررة وحفظ النسب الأصلي.'
+                : 'Aggregating 30+ verified regulatory, domestic market, and global feeds with duplicate coverage clustering.'}
             </p>
           </div>
         </div>
@@ -469,21 +463,15 @@ export const NewsIntelligencePage: React.FC = () => {
             </button>
           </form>
 
-          {/* Sound toggle & Auto Refresh status */}
+          {/* Muted Status & Auto Refresh controls (audio notification permanently cancelled) */}
           <div className="flex items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => setAudioChimeEnabled(!audioChimeEnabled)}
-              className={`p-1.5 rounded border text-[11px] flex items-center gap-1 ${
-                audioChimeEnabled
-                  ? 'border-sky-500/40 text-sky-400 bg-sky-500/10'
-                  : 'border-slate-300 dark:border-slate-700 text-slate-400'
-              }`}
-              title={audioChimeEnabled ? 'Audio chime on new headlines' : 'Audio chime muted'}
+            <span
+              className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[11px] font-mono text-slate-400 inline-flex items-center gap-1"
+              title={isAr ? 'الصوت مُلغى نهائياً' : 'Notification audio muted'}
             >
-              {audioChimeEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span className="text-[10px] hidden sm:inline">{isAr ? 'نغمة' : 'Sound'}</span>
-            </button>
+              <VolumeX className="w-3.5 h-3.5" />
+              <span className="text-[10px] hidden sm:inline">{isAr ? 'صامت' : 'Muted'}</span>
+            </span>
 
             <button
               type="button"
@@ -699,7 +687,7 @@ export const NewsIntelligencePage: React.FC = () => {
                 {isAr ? 'الخط الزمني الإخباري المباشر' : 'Live Timeline Stream'}
               </span>
               <span className="text-slate-400 font-mono text-[11px]">
-                ({filtered.length} {isAr ? 'خبر متاح' : 'headlines'})
+                ({mergedNews.length} {isAr ? 'قصة موحدة من' : 'stories ·'} {filtered.length} {isAr ? 'خبر' : 'articles'})
               </span>
             </div>
             <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
@@ -733,7 +721,7 @@ export const NewsIntelligencePage: React.FC = () => {
 
           {/* Timeline Feed Container */}
           <div className="p-4 overflow-y-auto max-h-[720px] space-y-4">
-            {filtered.length === 0 ? (
+            {mergedNews.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-400 space-y-2">
                 {newsLoading ? (
                   <div className="flex flex-col items-center gap-2">
@@ -745,7 +733,7 @@ export const NewsIntelligencePage: React.FC = () => {
                 )}
               </div>
             ) : (
-              filtered.map((art) => {
+              mergedNews.map((art) => {
                 const isGov = art.sourceCategory === 'government' || art.dataSource.toLowerCase().includes('sec') || art.dataSource.toLowerCase().includes('fed');
                 const sectorArabic = SECTOR_ARABIC_NAMES[art.relatedSector] || art.relatedSector;
                 const isNewArrival = newArrivalIds.has(art.id);
@@ -764,10 +752,10 @@ export const NewsIntelligencePage: React.FC = () => {
                     />
 
                     <div
-                      className={`p-3.5 rounded-lg border transition-all space-y-2 ${
+                      className={`p-3.5 rounded border space-y-2 ${
                         isNewArrival
-                          ? 'border-emerald-500/50 bg-emerald-500/5 dark:bg-emerald-950/20'
-                          : 'border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-900/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
+                          ? 'border-emerald-500/50 bg-emerald-500/5'
+                          : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] hover:bg-[var(--surface-hover)]'
                       }`}
                     >
                       {/* Meta line */}
@@ -778,10 +766,19 @@ export const NewsIntelligencePage: React.FC = () => {
                               {isAr ? 'وصل الآن' : 'JUST IN'}
                             </span>
                           )}
-                          <span className="text-slate-400">{art.publishedAt}</span>
+                          <span className="text-slate-400" title={`Collected: ${art.collectedAt}`}>
+                            {formatNewsTimestamp(art.publishedAt, language)}
+                          </span>
                           <span className="text-slate-300 dark:text-slate-600">·</span>
                           <span className="font-semibold text-slate-700 dark:text-slate-300">{art.sourceDomain}</span>
-                          <span className="text-slate-300 dark:text-slate-600">·</span>
+                          {art.duplicateCount > 1 && (
+                            <span
+                              className="px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-500 border border-sky-500/25 text-[10px]"
+                              title={`Merged coverage: ${art.relatedPublishers.join(', ')}`}
+                            >
+                              +{art.duplicateCount - 1} {isAr ? 'مصادر' : 'related'}
+                            </span>
+                          )}
                           <span
                             className={`px-1.5 py-0.2 rounded text-[10px] uppercase font-semibold ${
                               isGov
@@ -791,7 +788,7 @@ export const NewsIntelligencePage: React.FC = () => {
                                   : 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30'
                             }`}
                           >
-                            {isGov ? (isAr ? 'حكومي / رقابي' : 'Government/Regulator') : art.sourceCategory || 'Local Wire'}
+                            {isGov ? (isAr ? 'حكومي / رقابي' : 'Regulatory') : art.verificationStatus.replace('_', ' ')}
                           </span>
                         </div>
 
@@ -938,8 +935,8 @@ export const NewsIntelligencePage: React.FC = () => {
 
       {/* 30+ Verified Sources Directory Modal */}
       {sourcesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-          <div className="relative w-full max-w-2xl bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-5 space-y-4 max-h-[85vh] flex flex-col text-slate-800 dark:text-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="relative w-full max-w-2xl bg-[var(--surface-panel)] border border-[var(--border-hairline)] rounded shadow-2xl p-5 space-y-4 max-h-[85vh] flex flex-col text-slate-800 dark:text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-lg bg-sky-500/20 text-sky-400">

@@ -63,11 +63,16 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          navigateFallbackDenylist: [/^\/api\//, /^\/FMIP\/api\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/FMIP\/api\//,
+            /^\/src\//,
+            /^\/assets\//,
+            /\.[a-z0-9]+$/i,
+          ],
         },
         devOptions: {
-          enabled: true,
-          type: 'classic',
+          enabled: false,
         },
       }),
       {
@@ -153,6 +158,25 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname),
+      },
+    },
+    build: {
+      chunkSizeWarningLimit: 1200,
+      rolldownOptions: {
+        output: {
+          manualChunks(id: string): string | undefined {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('echarts') || id.includes('zrender')) return 'vendor-echarts';
+            if (id.includes('lightweight-charts')) return 'vendor-charts';
+            if (id.includes('firebase')) return 'vendor-firebase';
+            if (id.includes('jspdf') || id.includes('html2canvas-pro')) return 'vendor-pdf';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react') || id.includes('scheduler') || id.includes('zustand')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
       },
     },
     server: {

@@ -25,8 +25,8 @@ export const IntelligenceSpinner: React.FC<{ label?: string }> = ({ label = 'Syn
 
 export const IntelligenceSkeleton: React.FC<{ rows?: number }> = ({ rows = 3 }) => {
   return (
-    <div className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#111827]/90 backdrop-blur-md space-y-4 animate-pulse shadow-lg">
-      <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800/80">
+    <div className="fmip-panel p-4 space-y-4">
+      <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
         <div className="flex items-center gap-2">
           <div className="w-7 h-7 rounded-lg bg-sky-500/20 flex items-center justify-center">
             <Activity className="w-4 h-4 text-sky-500" />

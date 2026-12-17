@@ -44,7 +44,7 @@ export const ShariahCompliancePage: React.FC = () => {
     setSelectedSymbol,
   } = useAppStore();
   const isAr = language === 'ar';
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
 
   const [scope, setScope] = useState<'ACTIVE_REGION' | 'ALL_GLOBAL'>('ALL_GLOBAL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | AaoifiComplianceStatus>('ALL');

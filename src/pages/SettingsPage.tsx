@@ -152,23 +152,23 @@ export const SettingsPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* App Version & Live In-App Updates (OTA) */}
-      <div className="p-5 border border-sky-500/30 bg-gradient-to-r from-sky-950/60 via-slate-900 to-indigo-950/60 text-white rounded-xl flex flex-wrap items-center justify-between gap-4">
+      <div className="fmip-panel border-s-2 border-s-sky-500 p-4 flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <ArrowUpCircle className="w-4 h-4 text-sky-400" />
-            <h2 className="text-sm font-bold">
+          <div className="flex flex-wrap items-center gap-2">
+            <ArrowUpCircle className="w-4 h-4 text-sky-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
               {language === 'ar' ? 'إصدار التطبيق والتحديث التلقائي (OTA)' : 'App Version & Live In-App Updates (OTA)'}
             </h2>
-            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
+            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30">
               v{APP_CURRENT_VERSION} · {runtimePlatform}
             </span>
             {updateAvailable && (
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
                 {language === 'ar' ? 'تحديث متاح' : 'UPDATE READY'}
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             {language === 'ar'
               ? 'فحص التحديثات المباشرة وتثبيت أحدث نسخة من الواجهة وحزم التشغيل فوراً من داخل التطبيق.'
               : 'Check live server build manifests and apply OTA frontend & package updates directly inside the app.'}
@@ -178,7 +178,7 @@ export const SettingsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setUpdateModalOpen(true)}
-          className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold inline-flex items-center gap-2 shadow-sm transition active:scale-[0.98]"
+          className="px-3.5 py-2 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold inline-flex items-center gap-2 transition"
         >
           <ArrowUpCircle className="w-4 h-4" />
           <span>{language === 'ar' ? 'فحص وتطبيق التحديثات' : 'Check & Apply Updates'}</span>

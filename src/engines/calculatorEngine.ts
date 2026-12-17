@@ -1,3 +1,5 @@
+import { FX_PER_USD } from '../utils/formatters.ts';
+
 export type CompoundingFrequency = 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'ANNUAL';
 
 export interface EconomicProjectionInput {
@@ -190,15 +192,15 @@ export const ZAKAT_RATE = 0.025;
 
 export const CURRENCY_RATES_PER_USD: Record<string, number> = {
   USD: 1.0,
-  EGP: 54.07,
+  EGP: 53.96,
   SAR: 3.75,
   AED: 3.6725,
-  CNY: 7.24,
-  HKD: 7.83,
-  JPY: 160.68,
-  INR: 84.85,
-  GBP: 0.77,
-  EUR: 0.92,
+  CNY: 6.671,
+  HKD: 7.829,
+  JPY: 160.94,
+  INR: 92.43,
+  GBP: 0.767,
+  EUR: 0.918,
 };
 
 export const METAL_SPECS: Record<
@@ -380,6 +382,7 @@ export function convertCurrencyAmount(
   if (from === to) return clean;
   const rates: Record<string, number> = {
     ...CURRENCY_RATES_PER_USD,
+    ...FX_PER_USD,
     ...(liveUsdEgpRate && liveUsdEgpRate > 0 ? { EGP: liveUsdEgpRate } : {}),
   };
   const fromRate = rates[from] ?? 1;

@@ -33,12 +33,12 @@ export const MetalsCalculatorPanel: React.FC<MetalsCalculatorPanelProps> = ({
   const isAr = language === 'ar';
 
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('EGP');
-  const [metalId, setMetalId] = useState<MetalPurityId>('GOLD_21K');
+  const [metalId, setMetalId] = useState<MetalPurityId>('GOLD_24K');
   const [quantity, setQuantity] = useState<number>(50);
   const [weightUnit, setWeightUnit] = useState<MetalWeightUnit>('GRAM');
-  const [makingChargePerGram, setMakingChargePerGram] = useState<number>(175);
+  const [makingChargePerGram, setMakingChargePerGram] = useState<number>(125);
   const [dealerSpreadPct, setDealerSpreadPct] = useState<number>(1.5);
-  const [localMarketPremiumPct, setLocalMarketPremiumPct] = useState<number>(1.2);
+  const [localMarketPremiumPct, setLocalMarketPremiumPct] = useState<number>(0);
   const [allocationBudget, setAllocationBudget] = useState<number>(150000);
 
   const fxRate = useMemo(() => {
@@ -453,9 +453,14 @@ export const MetalsCalculatorPanel: React.FC<MetalsCalculatorPanelProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums">
                   {karatTable.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                    <tr
+                      key={row.id}
+                      className={`hover:bg-slate-50 dark:hover:bg-slate-800/30 ${
+                        row.id === 'GOLD_24K' ? 'bg-amber-500/10' : ''
+                      }`}
+                    >
                       <td className="px-4 py-2.5 font-sans font-medium text-slate-800 dark:text-slate-200">
-                        {row.label}
+                        {row.id === 'GOLD_24K' ? `★ ${row.label}` : row.label}
                       </td>
                       <td className="px-4 py-2.5 text-end text-slate-500">{row.purityPct}%</td>
                       <td className="px-4 py-2.5 text-end font-semibold text-amber-500">

@@ -1,4 +1,5 @@
 import type {
+  CbePolicyRateInfo,
   EgxSessionPhase,
   EgxSessionSchedule,
   IntradayTradePrint,
@@ -41,6 +42,13 @@ import {
   REGIONAL_UNIVERSAL_RSS_FEEDS,
 } from '../src/engines/liveNewsSources.ts';
 import { REGIONAL_VERIFIED_SOURCES } from '../src/data/newsSourcesData.ts';
+import {
+  computeEgxCrossRates,
+  computeGoldKaratsFromSpot,
+  parseCbePolicyRatesFromHtml,
+  reconcileLiveSpotGoldUsd,
+  reconcileLiveUsdEgp,
+} from '../src/engines/goldPricing.ts';
 import type { Egx0FeedManager } from './egx0FeedManager.ts';
 
 interface CacheEntry<T> {
@@ -56,9 +64,13 @@ export class ProviderManager {
   private lastDataCedarCallMs = 0;
   private lastGoodTvSession: {
     egx30Quote: TradingViewSessionRow | null;
+    egx70Quote: TradingViewSessionRow | null;
+    egx100Quote: TradingViewSessionRow | null;
+    tamayuzQuote: TradingViewSessionRow | null;
     totalInstruments: number;
     rows: TradingViewSessionRow[];
   } | null = null;
+  private lastGoodCbePolicy: CbePolicyRateInfo | null = null;
   private lastGoodYahooFundamentals: Record<string, YahooFundamentalRecord> | null = null;
   private lastGoodNewsByRegion = new Map<
     MarketRegion,
@@ -286,6 +298,25 @@ export class ProviderManager {
         lastChecked: now,
         lastError: null,
       },
+      {
+        id: 'tradingeconomics-cbe',
+        name: 'CBE Policy Corridor & Interbank Live Wire',
+        tier: 'FREE_OPEN_API',
+        configured: true,
+        healthy: true,
+        freeQuota: '5-minute cached official MPC calendar & rates',
+        supportedMarkets: 'Central Bank of Egypt (Deposit, Lending, Interbank)',
+        historicalCoverage: 'Official MPC Calendar & Rate Announcements',
+        latencyType: 'Live Policy Decision Feed',
+        websocketAvailable: false,
+        licensingNote: 'Public macro policy release monitor',
+        authRequirement: 'None (Server-cached proxy)',
+        requestsCount: 0,
+        cacheHits: 0,
+        errorCount: 0,
+        lastChecked: now,
+        lastError: null,
+      },
     ];
 
     for (const p of list) {
@@ -460,7 +491,7 @@ export class ProviderManager {
         const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(
           cleanQuery,
         )}&mode=ArtList&maxrecords=24&sort=DateDesc&format=json`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(8500) });
+        const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
         if (!res.ok) throw new Error(`GDELT HTTP ${res.status}`);
         const json = (await res.json()) as {
           articles?: {
@@ -536,29 +567,30 @@ export class ProviderManager {
     });
     if (!r.ok) throw new Error(`${opts.dataSource} HTTP ${r.status}`);
     const xml = await r.text();
-    return parseRssItems(xml, opts.defaultDomain)
-      .slice(0, opts.limit ?? 25)
-      .map((it, idx) => {
-        const text = `${it.title} ${it.description}`;
-        const cls = classifyNewsSentimentAndSector(text);
-        const resolvedDomain = opts.preserveSourceDomain ?? it.sourceDomain;
-        return {
-          id: `${opts.idPrefix}-${idx}-${formatPublishedDate(it.pubDate)}`,
-          title: it.title,
-          url: it.link,
-          sourceDomain: resolvedDomain,
-          sourceCategory: opts.categoryOverride ?? categorizeNewsSource(resolvedDomain, opts.dataSource),
-          publishedAt: formatPublishedDate(it.pubDate),
-          language: opts.language,
-          tone: cls.tone,
-          sentimentLabel: cls.sentimentLabel,
-          relatedSector: cls.relatedSector,
-          relatedSectorAr: SECTOR_ARABIC_NAMES[cls.relatedSector] ?? cls.relatedSector,
-          relatedSymbols: matchRegionSymbolsInText(text, opts.stocks, opts.region, it.contentHtml),
-          dataSource: opts.dataSource,
-          summary: it.description ? it.description.slice(0, 220) : undefined,
-        };
-      });
+    const mapped = parseRssItems(xml, opts.defaultDomain).map((it, idx) => {
+      const text = `${it.title} ${it.description}`;
+      const cls = classifyNewsSentimentAndSector(text);
+      const resolvedDomain = opts.preserveSourceDomain ?? it.sourceDomain;
+      const publishedAt = formatPublishedDate(it.pubDate);
+      return {
+        id: `${opts.idPrefix}-${idx}-${publishedAt}`,
+        title: it.title,
+        url: it.link,
+        sourceDomain: resolvedDomain,
+        sourceCategory: opts.categoryOverride ?? categorizeNewsSource(resolvedDomain, opts.dataSource),
+        publishedAt,
+        language: opts.language,
+        tone: cls.tone,
+        sentimentLabel: cls.sentimentLabel,
+        relatedSector: cls.relatedSector,
+        relatedSectorAr: SECTOR_ARABIC_NAMES[cls.relatedSector] ?? cls.relatedSector,
+        relatedSymbols: matchRegionSymbolsInText(text, opts.stocks, opts.region, it.contentHtml),
+        dataSource: opts.dataSource,
+        summary: it.description ? it.description.slice(0, 220) : undefined,
+      };
+    });
+    mapped.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+    return mapped.slice(0, opts.limit ?? 25);
   }
 
   public async fetchAggregatedRegionNews(
@@ -566,7 +598,7 @@ export class ProviderManager {
     query: string,
     stocks: StockSnapshot[],
     egx0Manager?: Egx0FeedManager,
-    opts: { forceLive?: boolean } = {},
+    opts: { forceLive?: boolean; bypassCache?: boolean } = {},
   ): Promise<{
     articles: NewsArticle[];
     activeSources: string[];
@@ -583,7 +615,10 @@ export class ProviderManager {
           rawQuery.toLowerCase() === 'egypt economy or egx'));
 
     const cacheKey = `news:agg:${region}:${rawQuery.toLowerCase()}`;
-    const cacheTtlMs = opts.forceLive ? 4_000 : 30_000;
+    if (opts.bypassCache) {
+      this.cache.delete(cacheKey);
+    }
+    const cacheTtlMs = opts.bypassCache ? 0 : opts.forceLive ? 8_000 : 30_000;
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{
@@ -619,19 +654,26 @@ export class ProviderManager {
 
           if (region === 'EGX') {
             const enSearchQuery = isDefaultQuery
-              ? '("Egyptian Exchange" OR EGX30 OR "CIB Egypt" OR "Talaat Moustafa" OR "Egypt stock")'
+              ? '("Egyptian Exchange" OR EGX30 OR EGX70 OR "Central Bank of Egypt" OR "Egypt pound" OR "Egypt stocks") when:3d'
               : hasArabic
-                ? '"Egyptian Exchange" OR EGX30'
-                : `(${rawQuery}) AND (Egypt OR EGX)`;
+                ? '("Egyptian Exchange" OR EGX30) when:7d'
+                : `(${rawQuery}) AND (Egypt OR EGX) when:7d`;
             const arSearchQuery = hasArabic
-              ? `${rawQuery} البورصة`
+              ? `(${rawQuery}) (مصر OR البورصة) when:7d`
               : isDefaultQuery
-                ? '"البورصة المصرية" OR "EGX30" OR "البنك التجاري الدولي"'
-                : `${rawQuery} البورصة المصرية`;
+                ? '("البورصة المصرية" OR "البنك المركزي المصري" OR "سعر الدولار" OR "EGX30") when:2d'
+                : `${rawQuery} البورصة المصرية when:7d`;
 
             if (egx0Manager) {
               feedJobs.push({ label: 'EGX0 RSS', promise: egx0Manager.getFeedArticles(regionStocks) });
             }
+            feedJobs.push({
+              label: 'Google News (EGX Breaking AR)',
+              promise: this.fetchRssNewsFeed(
+                `https://news.google.com/rss/search?q=${encodeURIComponent('(البورصة المصرية OR البنك المركزي المصري OR الجنيه المصري OR الدولار مصر) when:1d')}&hl=ar&gl=EG&ceid=EG:ar`,
+                { idPrefix: 'gn-egx-break-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX Live AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
+              ),
+            });
             feedJobs.push({
               label: 'Google News (EGX EN)',
               promise: this.fetchRssNewsFeed(
@@ -643,34 +685,34 @@ export class ProviderManager {
               label: 'Google News (EGX AR)',
               promise: this.fetchRssNewsFeed(
                 `https://news.google.com/rss/search?q=${encodeURIComponent(arSearchQuery)}&hl=ar&gl=EG&ceid=EG:ar`,
-                { idPrefix: 'gn-egx-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX AR)', language: 'Arabic', region, stocks: regionStocks, limit: 20 },
+                { idPrefix: 'gn-egx-ar', defaultDomain: 'news.google.com', dataSource: 'Google News (EGX AR)', language: 'Arabic', region, stocks: regionStocks, limit: 25 },
               ),
             });
             feedJobs.push({
               label: 'Al-Borsa & Al-Mal & Amwal',
               promise: this.fetchRssNewsFeed(
-                `https://news.google.com/rss/search?q=${encodeURIComponent('site:alborsaanews.com OR site:almalnews.com OR site:amwalalghad.com')}&hl=ar&gl=EG&ceid=EG:ar`,
-                { idPrefix: 'gn-egx-borsa', defaultDomain: 'alborsaanews.com', dataSource: 'Egyptian Financial Press Wire', language: 'Arabic', region, stocks: regionStocks, limit: 20, categoryOverride: 'local' },
+                `https://news.google.com/rss/search?q=${encodeURIComponent('(site:alborsaanews.com OR site:almalnews.com OR site:amwalalghad.com OR site:mubasher.info) when:3d')}&hl=ar&gl=EG&ceid=EG:ar`,
+                { idPrefix: 'gn-egx-borsa', defaultDomain: 'alborsaanews.com', dataSource: 'Egyptian Financial Press Wire', language: 'Arabic', region, stocks: regionStocks, limit: 25, categoryOverride: 'local' },
               ),
             });
             feedJobs.push({
               label: 'Enterprise & Mubasher EGX',
               promise: this.fetchRssNewsFeed(
-                `https://news.google.com/rss/search?q=${encodeURIComponent('site:enterprise.press OR site:mubasher.info Egypt OR site:dailynewsegypt.com')}&hl=en-US&gl=EG&ceid=EG:en`,
-                { idPrefix: 'gn-egx-ent', defaultDomain: 'enterprise.press', dataSource: 'Enterprise & Mubasher EGX Wire', language: 'English', region, stocks: regionStocks, limit: 18, categoryOverride: 'local' },
+                `https://news.google.com/rss/search?q=${encodeURIComponent('(site:enterprise.press OR site:dailynewsegypt.com OR site:arabfinance.com) when:4d')}&hl=en-US&gl=EG&ceid=EG:en`,
+                { idPrefix: 'gn-egx-ent', defaultDomain: 'enterprise.press', dataSource: 'Enterprise & DailyNewsEgypt Wire', language: 'English', region, stocks: regionStocks, limit: 20, categoryOverride: 'local' },
               ),
             });
             feedJobs.push({
               label: 'CBE & FRA Regulatory Wire',
               promise: this.fetchRssNewsFeed(
-                `https://news.google.com/rss/search?q=${encodeURIComponent('"Central Bank of Egypt" OR "البنك المركزي المصري" OR "الرقابة المالية"')}&hl=ar&gl=EG&ceid=EG:ar`,
+                `https://news.google.com/rss/search?q=${encodeURIComponent('("Central Bank of Egypt" OR "البنك المركزي المصري" OR "الرقابة المالية") when:7d')}&hl=ar&gl=EG&ceid=EG:ar`,
                 { idPrefix: 'gn-egx-reg', defaultDomain: 'cbe.org.eg', dataSource: 'CBE & FRA Regulatory Wire', language: 'Arabic', region, stocks: regionStocks, limit: 15, categoryOverride: 'government' },
               ),
             });
           } else if (region === 'US') {
             const enQuery = isDefaultQuery
-              ? '("Wall Street" OR "S&P 500" OR Nasdaq OR "Federal Reserve" OR Nvidia OR Apple)'
-              : `${rawQuery} (NYSE OR Nasdaq OR "Wall Street" OR US stock)`;
+              ? '("Wall Street" OR "S&P 500" OR Nasdaq OR "Federal Reserve" OR Nvidia OR Apple) when:2d'
+              : `${rawQuery} (NYSE OR Nasdaq OR "Wall Street" OR US stock) when:7d`;
             feedJobs.push({
               label: 'Google News (US Wall St)',
               promise: this.fetchRssNewsFeed(
@@ -687,15 +729,15 @@ export class ProviderManager {
             });
           } else if (region === 'SA') {
             const enQuery = isDefaultQuery
-              ? '(Tadawul OR "Saudi Aramco" OR TASI OR "Al Rajhi" OR "Saudi stock market")'
+              ? '(Tadawul OR "Saudi Aramco" OR TASI OR "Al Rajhi" OR "Saudi stock market") when:3d'
               : hasArabic
-                ? 'Tadawul OR "Saudi Aramco" OR TASI'
-                : `(${rawQuery}) AND (Saudi OR Tadawul OR Aramco)`;
+                ? '(Tadawul OR "Saudi Aramco" OR TASI) when:7d'
+                : `(${rawQuery}) AND (Saudi OR Tadawul OR Aramco) when:7d`;
             const arQuery = hasArabic
-              ? `${rawQuery} تداول السعودية`
+              ? `${rawQuery} تداول السعودية when:7d`
               : isDefaultQuery
-                ? '"تداول السعودية" OR أرامكو OR "الراجحي" OR "سوق الأسهم السعودي"'
-                : `${rawQuery} تداول السعودية`;
+                ? '("تداول السعودية" OR أرامكو OR "الراجحي" OR "سوق الأسهم السعودي") when:3d'
+                : `${rawQuery} تداول السعودية when:7d`;
 
             feedJobs.push({
               label: 'Google News (SA EN)',
@@ -713,15 +755,15 @@ export class ProviderManager {
             });
           } else if (region === 'UAE') {
             const enQuery = isDefaultQuery
-              ? '("Dubai Financial Market" OR "Abu Dhabi Securities" OR Emaar OR ADNOC OR "UAE economy")'
+              ? '("Dubai Financial Market" OR "Abu Dhabi Securities" OR Emaar OR ADNOC OR "UAE economy") when:3d'
               : hasArabic
-                ? '"Dubai Financial Market" OR ADX OR Emaar'
-                : `(${rawQuery}) AND (UAE OR Dubai OR "Abu Dhabi" OR DFM OR ADX)`;
+                ? '("Dubai Financial Market" OR ADX OR Emaar) when:7d'
+                : `(${rawQuery}) AND (UAE OR Dubai OR "Abu Dhabi" OR DFM OR ADX) when:7d`;
             const arQuery = hasArabic
-              ? `${rawQuery} سوق دبي أبوظبي`
+              ? `${rawQuery} سوق دبي أبوظبي when:7d`
               : isDefaultQuery
-                ? '"سوق دبي المالي" OR "أبوظبي للأوراق المالية" OR إعمار OR أدنوك'
-                : `${rawQuery} الإمارات الأسهم`;
+                ? '("سوق دبي المالي" OR "أبوظبي للأوراق المالية" OR إعمار OR أدنوك) when:3d'
+                : `${rawQuery} الإمارات الأسهم when:7d`;
 
             feedJobs.push({
               label: 'Google News (UAE EN)',
@@ -739,8 +781,8 @@ export class ProviderManager {
             });
           } else if (region === 'CN') {
             const enQuery = isDefaultQuery
-              ? '("China economy" OR "CSI 300" OR "Shanghai Composite" OR PBOC OR Moutai OR CATL)'
-              : `(${rawQuery}) AND (China OR Shanghai OR Shenzhen OR PBOC)`;
+              ? '("China economy" OR "CSI 300" OR "Shanghai Composite" OR PBOC OR Moutai OR CATL) when:3d'
+              : `(${rawQuery}) AND (China OR Shanghai OR Shenzhen OR PBOC) when:7d`;
 
             feedJobs.push({
               label: 'Google News (China)',
@@ -751,8 +793,8 @@ export class ProviderManager {
             });
           } else if (region === 'HK') {
             const enQuery = isDefaultQuery
-              ? '("Hong Kong Stock Exchange" OR HKEX OR "Hang Seng" OR Tencent OR Alibaba OR BYD)'
-              : `(${rawQuery}) AND ("Hong Kong" OR HKEX OR "Hang Seng")`;
+              ? '("Hong Kong Stock Exchange" OR HKEX OR "Hang Seng" OR Tencent OR Alibaba OR BYD) when:3d'
+              : `(${rawQuery}) AND ("Hong Kong" OR HKEX OR "Hang Seng") when:7d`;
 
             feedJobs.push({
               label: 'Google News (Hong Kong)',
@@ -763,8 +805,8 @@ export class ProviderManager {
             });
           } else if (region === 'JP') {
             const enQuery = isDefaultQuery
-              ? '("Tokyo Stock Exchange" OR "Nikkei 225" OR "Bank of Japan" OR Toyota OR Sony OR SoftBank)'
-              : `(${rawQuery}) AND (Japan OR Tokyo OR Nikkei OR TSE OR BoJ)`;
+              ? '("Tokyo Stock Exchange" OR "Nikkei 225" OR "Bank of Japan" OR Toyota OR Sony OR SoftBank) when:3d'
+              : `(${rawQuery}) AND (Japan OR Tokyo OR Nikkei OR TSE OR BoJ) when:7d`;
 
             feedJobs.push({
               label: 'Google News (Tokyo / JP)',
@@ -775,8 +817,8 @@ export class ProviderManager {
             });
           } else if (region === 'IN') {
             const enQuery = isDefaultQuery
-              ? '("Nifty 50" OR Sensex OR "Reserve Bank of India" OR Reliance OR "India stock market")'
-              : `(${rawQuery}) AND (India OR Nifty OR Sensex OR NSE OR RBI)`;
+              ? '("Nifty 50" OR Sensex OR "Reserve Bank of India" OR Reliance OR "India stock market") when:3d'
+              : `(${rawQuery}) AND (India OR Nifty OR Sensex OR NSE OR RBI) when:7d`;
 
             feedJobs.push({
               label: 'Google News (India)',
@@ -787,8 +829,8 @@ export class ProviderManager {
             });
           } else if (region === 'UK') {
             const enQuery = isDefaultQuery
-              ? '("FTSE 100" OR "London Stock Exchange" OR "Bank of England" OR AstraZeneca OR Shell)'
-              : `(${rawQuery}) AND (London OR LSE OR "FTSE 100" OR UK)`;
+              ? '("FTSE 100" OR "London Stock Exchange" OR "Bank of England" OR AstraZeneca OR Shell) when:3d'
+              : `(${rawQuery}) AND (London OR LSE OR "FTSE 100" OR UK) when:7d`;
 
             feedJobs.push({
               label: 'Google News (UK LSE)',
@@ -1192,8 +1234,19 @@ export class ProviderManager {
             ? Number(((rawDpsFy / close) * 100).toFixed(2))
             : null;
 
+    const mappedIndexSymbol =
+      code === 'EGX30'
+        ? 'EGX30.INDX'
+        : code === 'EGX70EWI'
+          ? 'EGX70.INDX'
+          : code === 'EGX100EWI'
+            ? 'EGX100.INDX'
+            : code === 'TAMAYUZ'
+              ? 'TAMAYUZ.INDX'
+              : `${code}.EGX`;
+
     return {
-      symbol: code === 'EGX30' ? 'EGX30.INDX' : `${code}.EGX`,
+      symbol: mappedIndexSymbol,
       code,
       description: String(d[9] ?? code),
       close,
@@ -1251,6 +1304,9 @@ export class ProviderManager {
 
   public async fetchTradingViewEgxSession(limit = 60): Promise<{
     egx30Quote: TradingViewSessionRow | null;
+    egx70Quote: TradingViewSessionRow | null;
+    egx100Quote: TradingViewSessionRow | null;
+    tamayuzQuote: TradingViewSessionRow | null;
     totalInstruments: number;
     rows: TradingViewSessionRow[];
   }> {
@@ -1259,6 +1315,9 @@ export class ProviderManager {
     try {
       const { data } = await this.fetchWithCacheAndDedupe<{
         egx30Quote: TradingViewSessionRow | null;
+        egx70Quote: TradingViewSessionRow | null;
+        egx100Quote: TradingViewSessionRow | null;
+        tamayuzQuote: TradingViewSessionRow | null;
         totalInstruments: number;
         rows: TradingViewSessionRow[];
       }>(
@@ -1284,7 +1343,7 @@ export class ProviderManager {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
-                symbols: { tickers: ['EGX:EGX30'] },
+                symbols: { tickers: ['EGX:EGX30', 'EGX:EGX70EWI', 'EGX:EGX100EWI', 'EGX:TAMAYUZ'] },
                 columns: cols,
               }),
               signal: AbortSignal.timeout(7000),
@@ -1301,15 +1360,26 @@ export class ProviderManager {
           const rows = (eqJson.data ?? []).map((item) => this.mapTradingViewRow(item));
 
           let egx30Quote: TradingViewSessionRow | null = null;
+          let egx70Quote: TradingViewSessionRow | null = null;
+          let egx100Quote: TradingViewSessionRow | null = null;
+          let tamayuzQuote: TradingViewSessionRow | null = null;
           if (idxRes.ok) {
             const idxJson = (await idxRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
-            if (idxJson.data && idxJson.data[0]) {
-              egx30Quote = this.mapTradingViewRow(idxJson.data[0]);
+            for (const item of idxJson.data ?? []) {
+              const mapped = this.mapTradingViewRow(item);
+              const s = String(item.s ?? '').toUpperCase();
+              if (s === 'EGX:EGX30' || mapped.symbol === 'EGX30.INDX') egx30Quote = mapped;
+              else if (s === 'EGX:EGX70EWI' || mapped.symbol === 'EGX70.INDX') egx70Quote = mapped;
+              else if (s === 'EGX:EGX100EWI' || mapped.symbol === 'EGX100.INDX') egx100Quote = mapped;
+              else if (s === 'EGX:TAMAYUZ' || mapped.symbol === 'TAMAYUZ.INDX') tamayuzQuote = mapped;
             }
           }
 
           const result = {
             egx30Quote,
+            egx70Quote,
+            egx100Quote,
+            tamayuzQuote,
             totalInstruments: Number(eqJson.totalCount ?? rows.length),
             rows,
           };
@@ -2447,7 +2517,7 @@ export class ProviderManager {
             }
           }
 
-          let usdEgp = 54.07;
+          let usdEgp = 53.96;
           let rateToUsd = profile.rateToUsd;
           if (fxRes && fxRes.ok) {
             const fj = (await fxRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
@@ -2455,11 +2525,11 @@ export class ProviderManager {
               const s = String(item.s ?? '');
               const val = Number(item.d?.[1] ?? 0);
               if (!Number.isFinite(val) || val <= 0) continue;
-              if (s.includes('USDEGP')) usdEgp = Number(val.toFixed(2));
-              if (region === 'SA' && s.includes('USDSAR')) rateToUsd = Number(val.toFixed(3));
-              if (region === 'UAE' && s.includes('USDAED')) rateToUsd = Number(val.toFixed(3));
-              if (region === 'CN' && s.includes('USDCNY')) rateToUsd = Number(val.toFixed(3));
-              if (region === 'HK' && s.includes('USDHKD')) rateToUsd = Number(val.toFixed(3));
+              if (s.includes('USDEGP')) usdEgp = Number(val.toFixed(4));
+              if (region === 'SA' && s.includes('USDSAR')) rateToUsd = Number(val.toFixed(4));
+              if (region === 'UAE' && s.includes('USDAED')) rateToUsd = Number(val.toFixed(4));
+              if (region === 'CN' && s.includes('USDCNY')) rateToUsd = Number(val.toFixed(4));
+              if (region === 'HK' && s.includes('USDHKD')) rateToUsd = Number(val.toFixed(4));
               if (region === 'JP' && s.includes('USDJPY')) rateToUsd = Number(val.toFixed(2));
               if (region === 'IN' && s.includes('USDINR')) rateToUsd = Number(val.toFixed(2));
               if (region === 'UK' && s.includes('USDGBP')) rateToUsd = Number(val.toFixed(4));
@@ -2539,7 +2609,7 @@ export class ProviderManager {
         mainIndexChangePct: profile.mainIndexChangePct,
         currencyCode: profile.currencyCode,
         rateToUsd: profile.rateToUsd,
-        usdEgpRate: 54.07,
+        usdEgpRate: 53.96,
         turnoverLocalFormatted: profile.turnoverLocalFormatted,
         advancers: profile.advancers,
         decliners: profile.decliners,
@@ -2663,9 +2733,42 @@ export class ProviderManager {
     return out;
   }
 
+  public async fetchLiveCbePolicyRates(): Promise<CbePolicyRateInfo | null> {
+    try {
+      const { data } = await this.fetchWithCacheAndDedupe<CbePolicyRateInfo | null>(
+        'tradingeconomics-cbe',
+        'cbe:policy:rates:live',
+        1000 * 60 * 5,
+        async () => {
+          const res = await fetch('https://tradingeconomics.com/egypt/interest-rate', {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0',
+              Accept: 'text/html,application/xhtml+xml',
+            },
+            signal: AbortSignal.timeout(5500),
+          });
+          if (!res.ok) return null;
+          const html = await res.text();
+          const parsed = parseCbePolicyRatesFromHtml(html);
+          if (parsed) {
+            this.lastGoodCbePolicy = parsed;
+          }
+          return parsed;
+        },
+        { emptyTtlMs: 60_000 },
+      );
+      return data ?? this.lastGoodCbePolicy;
+    } catch {
+      return this.lastGoodCbePolicy;
+    }
+  }
+
   public async fetchLiveCommoditiesAndFx(): Promise<{
     usdEgp: number;
     eurEgp: number;
+    gbpEgp: number;
+    sarEgp: number;
+    aedEgp: number;
     sarUsd: number;
     aedUsd: number;
     cnyUsd: number;
@@ -2675,35 +2778,81 @@ export class ProviderManager {
     gbpUsd: number;
     quotes: Record<string, { priceUsd: number; change24hPct: number; high24hUsd: number; low24hUsd: number }>;
   }> {
-    const defaults = {
-      usdEgp: 54.07,
-      eurEgp: 58.9,
-      sarUsd: 3.75,
+    const baseKarats = computeGoldKaratsFromSpot({
+      spotGoldUsdPerOz: 3793.65,
+      usdEgpRate: 54.09,
+      spotSilverUsdPerOz: 44.2,
+    });
+    const baseCross = computeEgxCrossRates({
+      usdEgp: 54.09,
+      eurEgp: 57.95,
+      gbpEgp: 69.04,
+      gbpUsd: 0.784,
+      sarUsd: 3.751,
       aedUsd: 3.6725,
-      cnyUsd: 7.24,
-      hkdUsd: 7.834,
-      jpyUsd: 160.68,
-      inrUsd: 84.85,
-      gbpUsd: 0.77,
+    });
+    const defaults = {
+      usdEgp: baseCross.usdEgp,
+      eurEgp: baseCross.eurEgp,
+      gbpEgp: baseCross.gbpEgp,
+      sarEgp: baseCross.sarEgp,
+      aedEgp: baseCross.aedEgp,
+      sarUsd: 3.751,
+      aedUsd: 3.6725,
+      cnyUsd: 6.6712,
+      hkdUsd: 7.8286,
+      jpyUsd: 160.94,
+      inrUsd: 92.43,
+      gbpUsd: 0.784,
       quotes: {
-        'gold-spot': { priceUsd: 2685.4, change24hPct: 0.68, high24hUsd: 2694.1, low24hUsd: 2668.5 },
-        'silver-spot': { priceUsd: 31.85, change24hPct: 1.42, high24hUsd: 32.15, low24hUsd: 31.3 },
-        'platinum-spot': { priceUsd: 948.5, change24hPct: -0.35, high24hUsd: 956.0, low24hUsd: 942.2 },
-        'palladium-spot': { priceUsd: 982.0, change24hPct: 0.95, high24hUsd: 994.5, low24hUsd: 971.0 },
-        'copper-spot': { priceUsd: 4.18, change24hPct: 0.82, high24hUsd: 4.23, low24hUsd: 4.14 },
-        'brent-crude': { priceUsd: 72.6, change24hPct: 1.15, high24hUsd: 73.4, low24hUsd: 71.8 },
-        'wti-crude': { priceUsd: 68.8, change24hPct: 1.08, high24hUsd: 69.5, low24hUsd: 67.9 },
-        'nat-gas': { priceUsd: 3.12, change24hPct: 2.35, high24hUsd: 3.21, low24hUsd: 3.04 },
+        'gold-24k-eg': {
+          priceUsd: baseKarats.gold24kUsdPerGram,
+          change24hPct: -0.98,
+          high24hUsd: Number((baseKarats.gold24kUsdPerGram * 1.008).toFixed(3)),
+          low24hUsd: Number((baseKarats.gold24kUsdPerGram * 0.992).toFixed(3)),
+        },
+        'gold-spot': { priceUsd: 3793.65, change24hPct: -1.0, high24hUsd: 3842.95, low24hUsd: 3778.08 },
+        'gold-21k-eg': {
+          priceUsd: baseKarats.gold21kUsdPerGram,
+          change24hPct: -0.98,
+          high24hUsd: Number((baseKarats.gold21kUsdPerGram * 1.008).toFixed(3)),
+          low24hUsd: Number((baseKarats.gold21kUsdPerGram * 0.992).toFixed(3)),
+        },
+        'gold-18k-eg': {
+          priceUsd: baseKarats.gold18kUsdPerGram,
+          change24hPct: -0.98,
+          high24hUsd: Number((baseKarats.gold18kUsdPerGram * 1.008).toFixed(3)),
+          low24hUsd: Number((baseKarats.gold18kUsdPerGram * 0.992).toFixed(3)),
+        },
+        'gold-pound-eg': {
+          priceUsd: baseKarats.goldPound21k8gUsd,
+          change24hPct: -0.98,
+          high24hUsd: Number((baseKarats.goldPound21k8gUsd * 1.008).toFixed(2)),
+          low24hUsd: Number((baseKarats.goldPound21k8gUsd * 0.992).toFixed(2)),
+        },
+        'silver-spot': { priceUsd: 44.2, change24hPct: 0.85, high24hUsd: 44.85, low24hUsd: 43.4 },
+        'silver-925-eg': {
+          priceUsd: baseKarats.silver925UsdPerGram,
+          change24hPct: 0.85,
+          high24hUsd: Number((baseKarats.silver925UsdPerGram * 1.015).toFixed(3)),
+          low24hUsd: Number((baseKarats.silver925UsdPerGram * 0.985).toFixed(3)),
+        },
+        'platinum-spot': { priceUsd: 1084.5, change24hPct: -0.35, high24hUsd: 1096.0, low24hUsd: 1072.2 },
+        'palladium-spot': { priceUsd: 1120.0, change24hPct: 0.95, high24hUsd: 1134.5, low24hUsd: 1106.0 },
+        'copper-spot': { priceUsd: 4.52, change24hPct: 0.82, high24hUsd: 4.58, low24hUsd: 4.47 },
+        'brent-crude': { priceUsd: 73.4, change24hPct: 1.05, high24hUsd: 74.2, low24hUsd: 72.5 },
+        'wti-crude': { priceUsd: 69.8, change24hPct: 0.98, high24hUsd: 70.5, low24hUsd: 68.9 },
+        'nat-gas': { priceUsd: 3.18, change24hPct: -1.15, high24hUsd: 3.26, low24hUsd: 3.12 },
       } as Record<string, { priceUsd: number; change24hPct: number; high24hUsd: number; low24hUsd: number }>,
     };
 
     try {
       const { data } = await this.fetchWithCacheAndDedupe(
         'tradingview-egypt-scan',
-        'tv:global:commodities_fx_v2',
-        1000 * 5, // 5s live refresh cache when markets are open
+        'tv:global:commodities_fx_v4',
+        1000 * 5,
         async () => {
-          const [tvRes, brentRes, wtiRes] = await Promise.all([
+          const [tvRes, brentRes, wtiRes, yhGoldRes, yhEgpRes, erRes] = await Promise.all([
             fetch('https://scanner.tradingview.com/global/scan', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -2711,6 +2860,7 @@ export class ProviderManager {
                 symbols: {
                   tickers: [
                     'TVC:GOLD',
+                    'OANDA:XAUUSD',
                     'TVC:SILVER',
                     'TVC:PLATINUM',
                     'TVC:PALLADIUM',
@@ -2720,6 +2870,7 @@ export class ProviderManager {
                     'NYMEX:NG1!',
                     'FX_IDC:USDEGP',
                     'FX_IDC:EUREGP',
+                    'FX_IDC:GBPEGP',
                     'FX_IDC:USDSAR',
                     'FX_IDC:USDAED',
                     'FX_IDC:USDCNY',
@@ -2741,6 +2892,17 @@ export class ProviderManager {
               headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' },
               signal: AbortSignal.timeout(4500),
             }).catch(() => null),
+            fetch('https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=2d&interval=1d', {
+              headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' },
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null),
+            fetch('https://query1.finance.yahoo.com/v8/finance/chart/EGP=X?range=2d&interval=1d', {
+              headers: { 'User-Agent': 'Mozilla/5.0 FMIP-Research/1.0' },
+              signal: AbortSignal.timeout(4500),
+            }).catch(() => null),
+            fetch('https://open.er-api.com/v6/latest/USD', {
+              signal: AbortSignal.timeout(4000),
+            }).catch(() => null),
           ]);
 
           const out = {
@@ -2759,6 +2921,15 @@ export class ProviderManager {
             'NYMEX:NG1!': 'nat-gas',
           };
 
+          let tvUsdEgp: number | null = null;
+          let tvEurEgp: number | null = null;
+          let tvGbpEgp: number | null = null;
+          let tvSpotGold: number | null = null;
+          let oandaSpotGold: number | null = null;
+          let tvGoldChg: number | null = null;
+          let tvGoldHigh: number | null = null;
+          let tvGoldLow: number | null = null;
+
           if (tvRes && tvRes.ok) {
             const j = (await tvRes.json()) as { data?: { s?: string; d?: unknown[] }[] };
             for (const item of j.data ?? []) {
@@ -2769,16 +2940,27 @@ export class ProviderManager {
               const low = Number(item.d?.[4] ?? close);
               if (!Number.isFinite(close) || close <= 0) continue;
 
-              if (s === 'FX_IDC:USDEGP') out.usdEgp = Number(close.toFixed(2));
-              else if (s === 'FX_IDC:EUREGP') out.eurEgp = Number(close.toFixed(2));
-              else if (s === 'FX_IDC:USDSAR') out.sarUsd = Number(close.toFixed(3));
+              if (s === 'FX_IDC:USDEGP') tvUsdEgp = Number(close.toFixed(4));
+              else if (s === 'FX_IDC:EUREGP') tvEurEgp = Number(close.toFixed(4));
+              else if (s === 'FX_IDC:GBPEGP') tvGbpEgp = Number(close.toFixed(4));
+              else if (s === 'FX_IDC:USDSAR') out.sarUsd = Number(close.toFixed(4));
               else if (s === 'FX_IDC:USDAED') out.aedUsd = Number(close.toFixed(4));
-              else if (s === 'FX_IDC:USDCNY') out.cnyUsd = Number(close.toFixed(3));
-              else if (s === 'FX_IDC:USDHKD') out.hkdUsd = Number(close.toFixed(3));
+              else if (s === 'FX_IDC:USDCNY') out.cnyUsd = Number(close.toFixed(4));
+              else if (s === 'FX_IDC:USDHKD') out.hkdUsd = Number(close.toFixed(4));
               else if (s === 'FX_IDC:USDJPY') out.jpyUsd = Number(close.toFixed(2));
               else if (s === 'FX_IDC:USDINR') out.inrUsd = Number(close.toFixed(2));
               else if (s === 'FX_IDC:USDGBP') out.gbpUsd = Number(close.toFixed(4));
-              else if (tvMap[s]) {
+              else if (s === 'TVC:GOLD') {
+                tvSpotGold = close;
+                tvGoldChg = chg;
+                tvGoldHigh = high > 0 ? high : close;
+                tvGoldLow = low > 0 ? low : close;
+              } else if (s === 'OANDA:XAUUSD') {
+                oandaSpotGold = close;
+                if (tvGoldChg === null) tvGoldChg = chg;
+                if (tvGoldHigh === null) tvGoldHigh = high > 0 ? high : close;
+                if (tvGoldLow === null) tvGoldLow = low > 0 ? low : close;
+              } else if (tvMap[s]) {
                 out.quotes[tvMap[s]] = {
                   priceUsd: Number(close.toFixed(3)),
                   change24hPct: Number(chg.toFixed(2)),
@@ -2789,8 +2971,8 @@ export class ProviderManager {
             }
           }
 
-          const applyYahooOil = async (res: Response | null, assetId: string) => {
-            if (!res || !res.ok) return;
+          const readYahooMeta = async (res: Response | null) => {
+            if (!res || !res.ok) return null;
             const yj = (await res.json()) as {
               chart?: {
                 result?: {
@@ -2803,7 +2985,20 @@ export class ProviderManager {
                 }[];
               };
             };
-            const m = yj.chart?.result?.[0]?.meta;
+            return yj.chart?.result?.[0]?.meta ?? null;
+          };
+
+          const [brentMeta, wtiMeta, goldMeta, egpMeta, erJson] = await Promise.all([
+            readYahooMeta(brentRes),
+            readYahooMeta(wtiRes),
+            readYahooMeta(yhGoldRes),
+            readYahooMeta(yhEgpRes),
+            erRes && erRes.ok
+              ? (erRes.json().catch(() => null) as Promise<{ rates?: Record<string, number> } | null>)
+              : Promise.resolve(null),
+          ]);
+
+          const applyYahooQuote = (m: Awaited<ReturnType<typeof readYahooMeta>>, assetId: string) => {
             if (m?.regularMarketPrice && m.regularMarketPrice > 0) {
               const prev = m.chartPreviousClose ?? m.regularMarketPrice;
               const pct = prev > 0 ? ((m.regularMarketPrice - prev) / prev) * 100 : 0;
@@ -2816,39 +3011,94 @@ export class ProviderManager {
             }
           };
 
-          await Promise.all([applyYahooOil(brentRes, 'brent-crude'), applyYahooOil(wtiRes, 'wti-crude')]);
+          applyYahooQuote(brentMeta, 'brent-crude');
+          applyYahooQuote(wtiMeta, 'wti-crude');
 
-          // Compute real-time 24K / 21K / 18K / 8g Gold Pound per gram USD equivalents from live Spot Gold!
-          const goldOz = out.quotes['gold-spot']?.priceUsd ?? 2685.4;
-          const goldChg = out.quotes['gold-spot']?.change24hPct ?? 0.68;
-          const gram24Usd = goldOz / 31.1034768;
-          const gram21Usd = gram24Usd * (21 / 24);
-          const gram18Usd = gram24Usd * (18 / 24);
-          const poundUsd = gram21Usd * 8;
+          // Reconcile accurate USD/EGP FX rate across TradingView, Yahoo Finance, and Open ER API
+          const erRates = erJson?.rates ?? {};
+          out.usdEgp = reconcileLiveUsdEgp({
+            tvUsdEgp,
+            yahooUsdEgp: egpMeta?.regularMarketPrice ?? null,
+            erApiUsdEgp: erRates.EGP ?? null,
+            fallbackUsdEgp: defaults.usdEgp,
+          });
+          if (erRates.SAR && out.sarUsd === defaults.sarUsd) out.sarUsd = Number(erRates.SAR.toFixed(4));
+          if (erRates.AED && out.aedUsd === defaults.aedUsd) out.aedUsd = Number(erRates.AED.toFixed(4));
+          if (erRates.GBP && out.gbpUsd === defaults.gbpUsd) out.gbpUsd = Number(erRates.GBP.toFixed(4));
+
+          const fallbackEurEgp =
+            erRates.EUR && erRates.EUR > 0 ? Number((out.usdEgp / erRates.EUR).toFixed(4)) : null;
+          const cross = computeEgxCrossRates({
+            usdEgp: out.usdEgp,
+            eurEgp: tvEurEgp ?? fallbackEurEgp,
+            gbpEgp: tvGbpEgp,
+            gbpUsd: out.gbpUsd,
+            sarUsd: out.sarUsd,
+            aedUsd: out.aedUsd,
+          });
+          out.eurEgp = cross.eurEgp;
+          out.gbpEgp = cross.gbpEgp;
+          out.sarEgp = cross.sarEgp;
+          out.aedEgp = cross.aedEgp;
+
+          // Reconcile accurate spot gold across TVC:GOLD + OANDA:XAUUSD (+ Yahoo GC=F fallback)
+          const reconciledGoldUsd = reconcileLiveSpotGoldUsd({
+            tvSpotGold,
+            oandaSpotGold,
+            yahooFuturesGold: goldMeta?.regularMarketPrice ?? null,
+            fallbackSpotGold: defaults.quotes['gold-spot'].priceUsd,
+          });
+          const yfGoldPrev = goldMeta?.chartPreviousClose ?? reconciledGoldUsd;
+          const yfGoldPct = yfGoldPrev > 0 ? ((reconciledGoldUsd - yfGoldPrev) / yfGoldPrev) * 100 : -1.0;
+          const spotGoldChg = Number((tvGoldChg ?? yfGoldPct).toFixed(2));
+          out.quotes['gold-spot'] = {
+            priceUsd: reconciledGoldUsd,
+            change24hPct: spotGoldChg,
+            high24hUsd: Number(Math.max(reconciledGoldUsd, tvGoldHigh ?? reconciledGoldUsd * 1.005).toFixed(2)),
+            low24hUsd: Number(Math.min(reconciledGoldUsd, tvGoldLow ?? reconciledGoldUsd * 0.995).toFixed(2)),
+          };
+
+          // Compute exact 24K (primary), 21K, 18K, 8g Gold Pound & Silver 925 from reconciled spot & live FX
+          const spotSilverUsd = out.quotes['silver-spot']?.priceUsd ?? defaults.quotes['silver-spot'].priceUsd;
+          const silverChg = out.quotes['silver-spot']?.change24hPct ?? 0.85;
+          const karats = computeGoldKaratsFromSpot({
+            spotGoldUsdPerOz: reconciledGoldUsd,
+            usdEgpRate: out.usdEgp,
+            spotSilverUsdPerOz: spotSilverUsd,
+          });
+
+          const goldHiRatio = out.quotes['gold-spot'].high24hUsd / Math.max(1, reconciledGoldUsd);
+          const goldLoRatio = out.quotes['gold-spot'].low24hUsd / Math.max(1, reconciledGoldUsd);
 
           out.quotes['gold-24k-eg'] = {
-            priceUsd: Number(gram24Usd.toFixed(3)),
-            change24hPct: goldChg,
-            high24hUsd: Number((gram24Usd * 1.006).toFixed(3)),
-            low24hUsd: Number((gram24Usd * 0.994).toFixed(3)),
+            priceUsd: Number(karats.gold24kUsdPerGram.toFixed(3)),
+            change24hPct: spotGoldChg,
+            high24hUsd: Number((karats.gold24kUsdPerGram * goldHiRatio).toFixed(3)),
+            low24hUsd: Number((karats.gold24kUsdPerGram * goldLoRatio).toFixed(3)),
           };
           out.quotes['gold-21k-eg'] = {
-            priceUsd: Number(gram21Usd.toFixed(3)),
-            change24hPct: goldChg,
-            high24hUsd: Number((gram21Usd * 1.006).toFixed(3)),
-            low24hUsd: Number((gram21Usd * 0.994).toFixed(3)),
+            priceUsd: Number(karats.gold21kUsdPerGram.toFixed(3)),
+            change24hPct: spotGoldChg,
+            high24hUsd: Number((karats.gold21kUsdPerGram * goldHiRatio).toFixed(3)),
+            low24hUsd: Number((karats.gold21kUsdPerGram * goldLoRatio).toFixed(3)),
           };
           out.quotes['gold-18k-eg'] = {
-            priceUsd: Number(gram18Usd.toFixed(3)),
-            change24hPct: goldChg,
-            high24hUsd: Number((gram18Usd * 1.006).toFixed(3)),
-            low24hUsd: Number((gram18Usd * 0.994).toFixed(3)),
+            priceUsd: Number(karats.gold18kUsdPerGram.toFixed(3)),
+            change24hPct: spotGoldChg,
+            high24hUsd: Number((karats.gold18kUsdPerGram * goldHiRatio).toFixed(3)),
+            low24hUsd: Number((karats.gold18kUsdPerGram * goldLoRatio).toFixed(3)),
           };
           out.quotes['gold-pound-eg'] = {
-            priceUsd: Number(poundUsd.toFixed(2)),
-            change24hPct: goldChg,
-            high24hUsd: Number((poundUsd * 1.006).toFixed(2)),
-            low24hUsd: Number((poundUsd * 0.994).toFixed(2)),
+            priceUsd: Number(karats.goldPound21k8gUsd.toFixed(2)),
+            change24hPct: spotGoldChg,
+            high24hUsd: Number((karats.goldPound21k8gUsd * goldHiRatio).toFixed(2)),
+            low24hUsd: Number((karats.goldPound21k8gUsd * goldLoRatio).toFixed(2)),
+          };
+          out.quotes['silver-925-eg'] = {
+            priceUsd: Number(karats.silver925UsdPerGram.toFixed(3)),
+            change24hPct: silverChg,
+            high24hUsd: Number((karats.silver925UsdPerGram * 1.015).toFixed(3)),
+            low24hUsd: Number((karats.silver925UsdPerGram * 0.985).toFixed(3)),
           };
 
           return out;

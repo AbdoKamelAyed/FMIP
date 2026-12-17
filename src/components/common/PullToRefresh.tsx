@@ -98,7 +98,7 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
-      className="relative min-h-full w-full"
+      className="relative flex-1 w-full"
     >
       {/* Floating Pull-to-Refresh Banner with Cool Spinner */}
       {(pullDistance > 0 || isRefreshing) && (
@@ -108,7 +108,7 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({
             transform: `translateY(${Math.min(pullDistance, MAX_PULL) - 15}px)`,
           }}
         >
-          <div className="px-4 py-2 rounded-full shadow-2xl border border-sky-500/40 bg-slate-900/95 text-white backdrop-blur-md flex items-center gap-2.5 text-xs font-semibold animate-in fade-in">
+          <div className="px-4 py-2 rounded shadow-xl border border-sky-500/40 bg-[var(--surface-panel)] text-slate-900 dark:text-white flex items-center gap-2.5 text-xs font-semibold">
             {justCompleted ? (
               <>
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />

@@ -45,10 +45,10 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         onClick={handleInstallClick}
         aria-label="Install FMIP as Native Application"
         title={isAr ? 'تثبيت التطبيق' : 'Install App'}
-        className={`inline-flex items-center gap-1 rounded transition-all font-medium shrink-0 ${
+        className={`inline-flex items-center gap-1 rounded transition-colors font-medium shrink-0 ${
           compact
-            ? 'px-1.5 sm:px-2 py-1 text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30'
-            : 'px-3 py-1.5 text-xs bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-semibold shadow-sm'
+            ? 'px-1.5 sm:px-2 py-1 text-xs bg-sky-500/15 hover:bg-sky-500/25 text-sky-500 dark:text-sky-400 border border-sky-500/30'
+            : 'px-3 py-1.5 text-xs bg-sky-600 hover:bg-sky-500 text-white font-semibold'
         }`}
       >
         <Download className="w-3.5 h-3.5 shrink-0" />
@@ -57,8 +57,8 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
 
       {/* Guided PWA Installation Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in">
-          <div className="relative w-full max-w-md bg-white dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl p-5 space-y-4 text-slate-800 dark:text-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
+          <div className="relative w-full max-w-md fmip-panel shadow-2xl p-5 space-y-4 text-slate-800 dark:text-slate-100">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <img

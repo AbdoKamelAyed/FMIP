@@ -143,12 +143,12 @@ export const AccountProfileModal: React.FC<AccountProfileModalProps> = ({ isOpen
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75"
       role="dialog"
       aria-modal="true"
       aria-label={isAr ? 'الحساب والملف الشخصي' : 'Account & User Profile'}
     >
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
+      <div className="fmip-panel shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
         <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-[#0F172A]">
           <div className="flex items-center gap-2.5">
             <UserCircle2 className="w-5 h-5 text-sky-500" />

@@ -17,7 +17,7 @@ export const MarketScannerPage: React.FC = () => {
   const navigate = useNavigate();
   const { stocks, overview, liveTicks, marketRegion, currency, setSelectedSymbol } = useAppStore();
   const { savedScans, saveScannerPreset } = useFirebase();
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
 
   const [presetName, setPresetName] = useState('');

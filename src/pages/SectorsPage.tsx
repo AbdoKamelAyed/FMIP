@@ -37,7 +37,7 @@ export const SectorsPage: React.FC = () => {
     setSelectedSymbol,
   } = useAppStore();
   const isAr = language === 'ar';
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const nativeCurrency = stocks[0]?.currency ?? regionProfile.currencyCode;
   const isRegionOpen = liveTicks?.marketOpenMap?.[marketRegion] === true;

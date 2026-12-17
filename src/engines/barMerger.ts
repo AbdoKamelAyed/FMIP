@@ -13,7 +13,14 @@ export interface LiveSessionQuoteInput {
 
 export function inferRegionFromSymbol(symbol: string): MarketRegion {
   const up = symbol.trim().toUpperCase();
-  if (up.endsWith('.EGX') || up === 'EGX30.INDX' || up === 'SHARIAH.INDX' || up === 'EGX70.INDX') {
+  if (
+    up.endsWith('.EGX') ||
+    up === 'EGX30.INDX' ||
+    up === 'SHARIAH.INDX' ||
+    up === 'EGX70.INDX' ||
+    up === 'EGX100.INDX' ||
+    up === 'TAMAYUZ.INDX'
+  ) {
     return 'EGX';
   }
   if (up.endsWith('.SR') || up === 'TASI.INDX') return 'SA';

@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   ArrowUpCircle,
   Bell,
+  BellRing,
   BookOpen,
   Bot,
   Briefcase,
@@ -15,6 +16,7 @@ import {
   FileSpreadsheet,
   Filter,
   Globe,
+  GraduationCap,
   History,
   Layers,
   LayoutDashboard,
@@ -22,6 +24,8 @@ import {
   Menu,
   Moon,
   Newspaper,
+  PanelLeftClose,
+  PanelLeftOpen,
   PieChart,
   RefreshCw,
   Scale,
@@ -72,6 +76,11 @@ import {
   evaluateMarketTickSurges,
   dispatchClosingReportNotification,
 } from '../../utils/notificationService.ts';
+import {
+  DEFAULT_SPOT_GOLD_USD,
+  DEFAULT_USD_EGP,
+  TROY_OZ_GRAMS,
+} from '../../engines/goldPricing.ts';
 import type { DetectedEvent, DisplayCurrency, LiveTickFrame, MarketRegion } from '../../shared/types.ts';
 
 const REGIONS: { id: MarketRegion; label: string; flag: string; title: string }[] = [
@@ -99,45 +108,74 @@ interface NavGroup {
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    groupKey: 'monitoring',
+    groupKey: 'overview',
     items: [
       { path: '/', key: 'overview', icon: LayoutDashboard },
       { path: '/markets', key: 'markets', icon: Globe },
-      { path: '/stocks', key: 'stocks', icon: CandlestickChart },
-      { path: '/gold', key: 'gold', icon: Coins },
-      { path: '/watchlists', key: 'watchlists', icon: Star },
       { path: '/sectors', key: 'sectors', icon: Layers },
     ],
   },
   {
-    groupKey: 'quantitative',
+    groupKey: 'trading',
     items: [
-      { path: '/recommendations', key: 'recommendations', icon: Target },
+      { path: '/stocks', key: 'stocks', icon: CandlestickChart },
+      { path: '/gold', key: 'gold', icon: Coins },
+    ],
+  },
+  {
+    groupKey: 'analytics',
+    items: [
       { path: '/technical', key: 'technical', icon: LineChart },
       { path: '/fundamental', key: 'fundamental', icon: Scale },
-      { path: '/shariah', key: 'shariah', icon: ShieldCheck },
-      { path: '/economic', key: 'economic', icon: Activity },
+      { path: '/statistical', key: 'statistical', icon: Sigma },
       { path: '/calculators', key: 'calculators', icon: Calculator },
-      { path: '/news', key: 'news', icon: Newspaper },
-      { path: '/scanner', key: 'scanner', icon: Filter },
+    ],
+  },
+  {
+    groupKey: 'research',
+    items: [
+      { path: '/ai-analyst', key: 'ai', icon: Bot },
+      { path: '/disclosures', key: 'disclosures', icon: BookOpen },
+      { path: '/reports', key: 'reports', icon: FileSpreadsheet },
+      { path: '/learning', key: 'learning', icon: GraduationCap },
     ],
   },
   {
     groupKey: 'intelligence',
     items: [
-      { path: '/statistical', key: 'statistical', icon: Sigma },
+      { path: '/recommendations', key: 'recommendations', icon: Target },
+      { path: '/scanner', key: 'scanner', icon: Filter },
       { path: '/forecasting', key: 'forecasting', icon: TrendingUp },
-      { path: '/portfolio', key: 'portfolio', icon: Briefcase },
-      { path: '/risk', key: 'risk', icon: ShieldAlert },
       { path: '/visualizations', key: 'visualizations', icon: PieChart },
     ],
   },
   {
-    groupKey: 'governance',
+    groupKey: 'portfolio',
     items: [
-      { path: '/ai-analyst', key: 'ai', icon: Bot },
-      { path: '/reports', key: 'reports', icon: FileSpreadsheet },
-      { path: '/disclosures', key: 'disclosures', icon: BookOpen },
+      { path: '/portfolio', key: 'portfolio', icon: Briefcase },
+      { path: '/risk', key: 'risk', icon: ShieldAlert },
+    ],
+  },
+  {
+    groupKey: 'economic',
+    items: [{ path: '/economic', key: 'economic', icon: Activity }],
+  },
+  {
+    groupKey: 'news',
+    items: [{ path: '/news', key: 'news', icon: Newspaper }],
+  },
+  {
+    groupKey: 'watchlists',
+    items: [{ path: '/watchlists', key: 'watchlists', icon: Star }],
+  },
+  {
+    groupKey: 'alerts',
+    items: [{ path: '/alerts', key: 'alerts', icon: BellRing }],
+  },
+  {
+    groupKey: 'system',
+    items: [
+      { path: '/shariah', key: 'shariah', icon: ShieldCheck },
       { path: '/updates', key: 'updates', icon: History },
       { path: '/admin', key: 'admin', icon: Shield },
       { path: '/settings', key: 'settings', icon: Settings },
@@ -147,6 +185,7 @@ const NAV_GROUPS: NavGroup[] = [
 
 export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const {
     theme,
     language,
@@ -159,12 +198,20 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     sidebarOpen,
     liveEvents,
     overview,
+    densityMode,
+    workspaces,
+    activeWorkspaceId,
+    recentSymbols,
+    lastDataSyncIso,
     setTheme,
     setLanguage,
     setViewMode,
     setCurrency,
     setMarketRegion,
     setSidebarOpen,
+    setSelectedSymbol,
+    setDensityMode,
+    setActiveWorkspaceId,
     pushLiveEvents,
     applyLiveTicks,
   } = useAppStore();
@@ -184,6 +231,24 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   const [updateManifest, setUpdateManifest] = useState<AppVersionManifest | null>(null);
   const [updateEvaluation, setUpdateEvaluation] = useState<UpdateEvaluationResult | null>(null);
   const [isRefreshingGlobal, setIsRefreshingGlobal] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('fmip_rail_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleRailCollapsed = () => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('fmip_rail_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
   const [guiderOpen, setGuiderOpen] = useState<boolean>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -198,6 +263,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     loadStoredNotifications().filter((n) => !n.read).length,
   );
   const [nowDate, setNowDate] = useState<Date>(() => new Date());
+  const mainScrollRef = useRef<HTMLDivElement | null>(null);
 
   const handleManualRefresh = async () => {
     setIsRefreshingGlobal(true);
@@ -225,11 +291,16 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   useEffect(() => {
-    if (!siteSettings.guiderEnabled) return;
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1') return;
       const versionKey = `${GUIDER_STORAGE_KEY}_${siteSettings.guiderVersion || 'v2.6'}`;
+      if (params.get('autostart') === '1') {
+        localStorage.setItem(GUIDER_STORAGE_KEY, '1');
+        localStorage.setItem(versionKey, '1');
+        setGuiderOpen(false);
+        return;
+      }
+      if (!siteSettings.guiderEnabled) return;
       if (!localStorage.getItem(versionKey)) {
         setGuiderOpen(true);
       }
@@ -292,11 +363,12 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
-  }, [theme, language]);
+    document.documentElement.setAttribute('data-density', densityMode);
+  }, [theme, language, densityMode]);
 
   const surgeNotifMapRef = useRef<Map<string, number>>(new Map());
 
-  // Intraday price surge (>3%) notification watcher with cooldown
+  // Intraday price surge (>3%) notification watcher with cooldown (sound permanently cancelled)
   useEffect(() => {
     if (stocks.length > 0) {
       const surge = evaluateMarketTickSurges(stocks, surgeNotifMapRef.current, 3.0, 60_000);
@@ -310,7 +382,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             category: 'PRICE_SURGE',
             link: `/stocks?symbol=${encodeURIComponent(surge.symbol)}`,
           },
-          { sound: true },
+          { sound: false },
         );
       }
     }
@@ -371,7 +443,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                     category: 'MARKET_ALERT',
                     link: '/stocks',
                   },
-                  { sound: prefs.soundEnabled },
+                  { sound: false },
                 );
               }
             }
@@ -403,7 +475,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [pushLiveEvents, applyLiveTicks]);
 
   let currentLabel = t.nav.overview;
-  let currentGroupLabel = t.sections.monitoring;
+  let currentGroupLabel = t.sections.overview;
   const normalizedPathname = location.pathname.replace(/\/+$/, '') || '/';
   for (const grp of NAV_GROUPS) {
     const match = grp.items.find((it) => it.path === normalizedPathname);
@@ -450,6 +522,8 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+    window.scrollTo(0, 0);
     trackSessionActivity({
       marketRegion,
       currency,
@@ -469,23 +543,35 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
     setGuiderOpen(false);
   };
 
-  const sidebarContent = (
-    <div className="flex flex-col h-full bg-white dark:bg-[#0F172A] border-e border-slate-200 dark:border-slate-800 w-64 select-none">
-      <div className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2.5">
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0];
+  const freshnessTimeStr = lastDataSyncIso
+    ? new Date(lastDataSyncIso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : nowDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  const buildSidebarContent = (isCollapsed: boolean) => (
+    <div
+      className={`flex flex-col h-full bg-[var(--surface-panel)] border-e border-[var(--border-hairline)] select-none ${
+        isCollapsed ? 'w-[60px]' : 'w-60'
+      }`}
+    >
+      {/* Brand Row */}
+      <div className="h-12 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
+        <div className={`flex items-center gap-2 min-w-0 ${isCollapsed ? 'mx-auto' : ''}`}>
           <img
             src={`${import.meta.env.BASE_URL || '/'}icon.svg`}
-            alt="FMIP Terminal Logo"
-            className="w-8 h-8 rounded-lg shadow-sm border border-sky-500/30 shrink-0 object-contain bg-[#0B1120]"
+            alt="FMIP Workstation"
+            className="w-7 h-7 rounded border border-[var(--border-strong)] shrink-0 object-contain bg-[var(--surface-canvas)]"
           />
-          <div>
-            <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-white leading-none">
-              {t.brandTitle}
+          {!isCollapsed && (
+            <div className="min-w-0">
+              <div className="text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-none truncate font-mono">
+                {t.brandTitle} <span className="text-sky-500">WS</span>
+              </div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[148px]">
+                {t.brandSubtitle}
+              </div>
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-[160px]">
-              {t.brandSubtitle}
-            </div>
-          </div>
+          )}
         </div>
         <button
           type="button"
@@ -497,56 +583,123 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
-        {/* Active Market Region Switcher */}
-        <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0c1322] space-y-2">
-          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            <span>{t.topBar.marketMode}</span>
-            <span className="font-mono text-sky-500 font-bold">{marketRegion}</span>
+      <nav className="flex-1 overflow-y-auto px-2 py-2.5 space-y-3">
+        {/* Contextual Market Exchange Switcher */}
+        {!isCollapsed ? (
+          <div className="px-1 space-y-1.5">
+            <div className="flex items-center justify-between px-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <span>{t.topBar.marketMode}</span>
+              <span className="text-sky-500 font-bold">{marketRegion}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {REGIONS.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setMarketRegion(r.id)}
+                  title={r.title}
+                  className={`py-1 px-1 rounded text-[10px] font-medium flex items-center justify-center gap-1 border ${
+                    marketRegion === r.id
+                      ? 'bg-sky-600 text-white border-sky-500 font-semibold'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-slate-600 dark:text-slate-300 hover:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  <span>{r.flag}</span>
+                  <span className="font-mono">{r.label}</span>
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {REGIONS.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setMarketRegion(r.id)}
-                title={r.title}
-                className={`py-1.5 px-1 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 border transition-all ${
-                  marketRegion === r.id
-                    ? 'bg-sky-600 text-white border-sky-600 shadow-sm font-bold'
-                    : 'border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
+        ) : (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={toggleRailCollapsed}
+              title={`${marketRegion} — Expand sidebar`}
+              className="w-9 h-8 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-sm flex items-center justify-center"
+            >
+              {activeProfile?.flag ?? '🌐'}
+            </button>
+          </div>
+        )}
+
+        {/* Contextual Saved Workspaces & Recent Instruments */}
+        {!isCollapsed && (
+          <div className="px-1 space-y-2 border-t border-[var(--border-hairline)] pt-2">
+            <div>
+              <div className="px-1 mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {t.topBar.workspace}
+              </div>
+              <select
+                aria-label="Sidebar workspace selector"
+                value={activeWorkspace?.id ?? 'global-markets'}
+                onChange={(e) => {
+                  setActiveWorkspaceId(e.target.value);
+                  if (normalizedPathname !== '/') navigate('/');
+                }}
+                className="w-full px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[11px] text-slate-800 dark:text-slate-200 focus:outline-none focus:border-sky-500"
               >
-                <span>{r.flag}</span>
-                <span className="font-mono text-[10px]">{r.label}</span>
-              </button>
-            ))}
+                {workspaces.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {language === 'ar' ? ws.nameAr : ws.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {recentSymbols.length > 0 && (
+              <div>
+                <div className="px-1 mb-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  {language === 'ar' ? 'الأدوات الأخيرة' : 'Recent Tickers'}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {recentSymbols.slice(0, 6).map((sym) => (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSymbol(sym);
+                        setSidebarOpen(false);
+                        navigate('/stocks');
+                      }}
+                      className="px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] hover:border-sky-500/50 text-[10px] font-mono text-sky-600 dark:text-sky-400"
+                    >
+                      {sym.replace(/\.(EGX|INDX|FOREX|US)$/, '')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {NAV_GROUPS.map((group) => (
           <div key={group.groupKey}>
-            <div className="px-2.5 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              {t.sections[group.groupKey]}
-            </div>
+            {!isCollapsed && (
+              <div className="px-2 mb-1 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                {t.sections[group.groupKey]}
+              </div>
+            )}
             <div className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon;
+                const label = t.nav[item.key];
                 return (
                   <NavLink
                     key={item.path}
                     to={item.path}
+                    title={isCollapsed ? label : undefined}
                     onClick={() => setSidebarOpen(false)}
                     className={({ isActive }) =>
-                      `flex items-center gap-2.5 px-2.5 py-1.5 rounded text-xs font-medium transition-colors ${
+                      `flex items-center ${isCollapsed ? 'justify-center px-1.5 py-1.5' : 'gap-2 px-2 py-1'} rounded text-xs font-medium transition-colors ${
                         isActive
-                          ? 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                          ? 'bg-sky-500/12 text-sky-600 dark:text-sky-400 border-s-2 border-sky-500 font-semibold'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-[var(--surface-hover)] border-s-2 border-transparent'
                       }`
                     }
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{t.nav[item.key]}</span>
+                    {!isCollapsed && <span className="truncate">{label}</span>}
                   </NavLink>
                 );
               })}
@@ -558,54 +711,84 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 w-full max-w-full overflow-x-hidden">
-      {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:block shrink-0">{sidebarContent}</aside>
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex bg-[var(--surface-canvas)] text-slate-900 dark:text-slate-100 w-full max-w-full overflow-x-hidden">
+      {/* Desktop Collapsible Command Rail */}
+      <aside className="hidden lg:block lg:h-full shrink-0">{buildSidebarContent(railCollapsed)}</aside>
 
       {/* Mobile Drawer Sidebar */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/60"
+            className="fixed inset-0 bg-black/75"
             onClick={() => setSidebarOpen(false)}
           />
-          <div className="relative z-10 h-full">{sidebarContent}</div>
+          <div className="relative z-10 h-full">{buildSidebarContent(false)}</div>
         </div>
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col w-full max-w-full overflow-x-hidden">
-        {/* Top Header Bar */}
-        <header className="h-14 px-2 sm:px-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 w-full max-w-full">
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
+      <div className="flex-1 min-w-0 flex flex-col w-full max-w-full lg:h-full overflow-x-hidden">
+        {/* Structured Institutional Single-Row Command Header */}
+        <header className="h-12 px-2 sm:px-3 border-b border-[var(--border-hairline)] bg-[var(--surface-panel)] flex items-center justify-between gap-1.5 shrink-0 w-full max-w-full min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0"
+              className="lg:hidden p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 shrink-0"
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={toggleRailCollapsed}
+              className="hidden lg:inline-flex p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-sky-500 hover:border-sky-500/40 transition shrink-0"
+              aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={railCollapsed ? 'Expand Navigation Rail' : 'Collapse Navigation Rail'}
+            >
+              {railCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
             <div className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1.5 min-w-0">
-              <span className="font-bold text-sm tracking-tight text-slate-900 dark:text-white shrink-0">
+              <span className="font-mono font-bold text-xs tracking-tight text-slate-900 dark:text-white shrink-0">
                 FMIP
               </span>
-              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">/</span>
-              <span className="hidden 2xl:inline">{currentGroupLabel}</span>
-              <span className="hidden 2xl:inline">/</span>
-              <span className="hidden sm:inline font-medium text-slate-700 dark:text-slate-300 truncate max-w-[140px]">
+              <span className="hidden sm:inline text-slate-400 dark:text-slate-600">/</span>
+              <span className="hidden 2xl:inline truncate">{currentGroupLabel}</span>
+              <span className="hidden 2xl:inline text-slate-400 dark:text-slate-600">/</span>
+              <span className="hidden sm:inline font-semibold text-sky-600 dark:text-sky-400 truncate max-w-[115px]">
                 {currentLabel}
               </span>
             </div>
           </div>
 
-          {/* Top Header Market Region Switcher (compact select below 2xl to prevent 1440px overflow) */}
-          <div className="hidden lg:flex 2xl:hidden shrink-0 items-center">
+          {/* Active Workspace Switcher & Exchange Selector */}
+          <div className="hidden lg:flex shrink-0 items-center gap-1.5">
+            <select
+              aria-label={t.topBar.workspace}
+              value={activeWorkspace?.id ?? 'global-markets'}
+              onChange={(e) => {
+                setActiveWorkspaceId(e.target.value);
+                if (normalizedPathname !== '/') navigate('/');
+              }}
+              className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[11px] font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:border-sky-500 max-w-[125px]"
+              title={t.topBar.workspace}
+            >
+              {workspaces.map((ws) => (
+                <option key={ws.id} value={ws.id}>
+                  {language === 'ar' ? ws.nameAr : ws.name}
+                </option>
+              ))}
+            </select>
+
             <select
               aria-label="Select active market region"
               value={marketRegion}
               onChange={(e) => setMarketRegion(e.target.value as MarketRegion)}
-              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0c1322] text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-sky-500"
+              className="px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:border-sky-500"
             >
               {REGIONS.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -613,41 +796,67 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                 </option>
               ))}
             </select>
-          </div>
-          <div className="hidden 2xl:flex shrink-0 items-center border border-slate-200 dark:border-slate-700/80 rounded-lg text-xs bg-slate-50 dark:bg-[#0c1322] p-0.5 gap-0.5">
-            {REGIONS.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setMarketRegion(r.id)}
-                title={r.title}
-                className={`px-1.5 py-1 rounded-md font-medium text-[11px] flex items-center gap-1 whitespace-nowrap transition-all ${
-                  marketRegion === r.id
-                    ? 'bg-sky-600 text-white font-bold shadow-sm'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/50 dark:hover:bg-slate-800/60'
-                }`}
-              >
-                <span>{r.flag}</span>
-                <span className="font-mono">{r.label}</span>
-              </button>
-            ))}
+
+            <span
+              className={`hidden 2xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                activeSchedule.isOpen
+                  ? 'border-emerald-500/30 text-emerald-500 bg-emerald-500/5'
+                  : 'border-[var(--border-hairline)] text-slate-500 dark:text-slate-400 bg-[var(--surface-elevated)]'
+              }`}
+              title={`Last synced at ${freshnessTimeStr}`}
+            >
+              <span>{activeSchedule.isOpen ? 'OPEN' : 'CLOSED'}</span>
+              <span className="opacity-50">·</span>
+              <span className="tabular-nums">{freshnessTimeStr}</span>
+            </span>
           </div>
 
           <StockSearchBar
             mode="global"
-            className="hidden md:block flex-1 min-w-[140px] max-w-xs 2xl:max-w-md"
+            className="hidden md:block flex-1 min-w-[120px] max-w-[210px] xl:max-w-[230px]"
           />
 
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
+            {/* Density Control (Compact | Standard | Expanded) */}
+            <div
+              className="hidden xl:flex border border-[var(--border-hairline)] rounded overflow-hidden text-[10.5px] font-mono bg-[var(--surface-elevated)]"
+              role="group"
+              aria-label={t.topBar.density}
+              title={t.topBar.density}
+            >
+              {(
+                [
+                  ['compact', 'C', t.topBar.compact],
+                  ['standard', 'S', t.topBar.standard],
+                  ['expanded', 'E', t.topBar.expanded],
+                ] as const
+              ).map(([mode, shortLbl, fullLbl]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => setDensityMode(mode)}
+                  title={fullLbl}
+                  aria-label={`${t.topBar.density}: ${fullLbl}`}
+                  className={`px-2 py-1 font-semibold ${
+                    densityMode === mode
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-500 dark:text-slate-300 hover:bg-[var(--surface-hover)]'
+                  }`}
+                >
+                  {shortLbl}
+                </button>
+              ))}
+            </div>
+
             {/* Executive vs Research Mode */}
-            <div className="hidden md:flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden text-xs">
+            <div className="hidden 2xl:flex border border-[var(--border-hairline)] rounded overflow-hidden text-[10.5px] bg-[var(--surface-elevated)]">
               <button
                 type="button"
                 onClick={() => setViewMode('executive')}
-                className={`px-2.5 py-1 font-medium whitespace-nowrap ${
+                className={`px-2 py-1 font-medium whitespace-nowrap ${
                   viewMode === 'executive'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-sky-600 text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[var(--surface-hover)]'
                 }`}
               >
                 {t.topBar.executive}
@@ -655,10 +864,10 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               <button
                 type="button"
                 onClick={() => setViewMode('research')}
-                className={`px-2.5 py-1 font-medium whitespace-nowrap ${
+                className={`px-2 py-1 font-medium whitespace-nowrap ${
                   viewMode === 'research'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-sky-600 text-white font-semibold'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-[var(--surface-hover)]'
                 }`}
               >
                 {t.topBar.research}
@@ -670,7 +879,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               aria-label={t.topBar.currencyLabel}
               value={currency}
               onChange={(e) => handleCurrencyChange(e.target.value as DisplayCurrency)}
-              className="px-1.5 sm:px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0c1322] text-[11px] sm:text-xs font-mono font-bold text-sky-700 dark:text-sky-300 focus:outline-none focus:border-sky-500 shrink-0"
+              className="px-1.5 sm:px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1221] text-[11px] sm:text-xs font-mono font-bold text-sky-600 dark:text-sky-400 focus:outline-none focus:border-sky-500 shrink-0"
               title={language === 'ar' ? 'تغيير عملة العرض لكل المنصة' : 'Change app display currency'}
             >
               {SUPPORTED_CURRENCIES.map((c) => (
@@ -684,29 +893,28 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <button
               type="button"
               onClick={handleToggleLang}
-              className="px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="px-1.5 sm:px-2 py-1 text-[11px] sm:text-xs font-medium border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               title={language === 'ar' ? 'التبديل بين العربية والإنجليزية' : 'Toggle English / Arabic'}
             >
               {language === 'en' ? 'عربي' : 'EN'}
             </button>
 
-            {/* Interactive Guider / Updates Tour */}
+            {/* Interactive Guider / Tour */}
             <button
               type="button"
               onClick={() => setGuiderOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-sky-600 dark:text-sky-400"
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-sky-600 dark:text-sky-400"
               aria-label={t.topBar.tour}
               title={t.topBar.tour}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{t.topBar.tour}</span>
             </button>
 
             {/* Theme Toggle */}
             <button
               type="button"
               onClick={handleToggleTheme}
-              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? (
@@ -721,14 +929,14 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               type="button"
               onClick={handleManualRefresh}
               disabled={isRefreshingGlobal}
-              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 text-sky-600 dark:text-sky-400 inline-flex items-center gap-1 active:scale-95 transition-all"
+              className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0 text-sky-600 dark:text-sky-400 inline-flex items-center justify-center transition"
               aria-label={language === 'ar' ? 'تحديث فوري للأسواق' : 'Refresh Market Data'}
               title={language === 'ar' ? 'تحديث فوري لأسعار الأسهم والمؤشرات' : 'Instant Refresh Live Market Data'}
             >
               {isRefreshingGlobal ? (
                 <CoolSpinner size="xs" variant="cyber" />
               ) : (
-                <RefreshCw className="w-3.5 h-3.5 hover:rotate-180 transition-transform duration-500" />
+                <RefreshCw className="w-3.5 h-3.5" />
               )}
             </button>
 
@@ -736,10 +944,10 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <button
               type="button"
               onClick={() => setUpdateModalOpen(true)}
-              className={`relative p-1 sm:px-2 sm:py-1 border rounded shrink-0 inline-flex items-center gap-1 text-[11px] font-medium transition-all ${
+              className={`relative p-1 sm:px-2 sm:py-1 border rounded-lg shrink-0 inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap transition ${
                 updateAvailable
-                  ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
               aria-label={language === 'ar' ? 'فحص وتحديث التطبيق من الداخل' : 'Check for App Updates'}
               title={
@@ -753,7 +961,7 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
               }
             >
               <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden xl:inline">
+              <span className="hidden 2xl:inline">
                 {updateAvailable
                   ? language === 'ar'
                     ? 'تحديث متاح'
@@ -762,39 +970,35 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                     ? 'تحديث'
                     : 'Update'}
               </span>
-              {updateAvailable && (
-                <span className="absolute -top-1 -end-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#0F172A] animate-pulse" />
-              )}
             </button>
 
             {/* PWA Install Button */}
-            <PWAInstallButton compact />
+            <div className="hidden sm:block shrink-0">
+              <PWAInstallButton compact />
+            </div>
 
             {/* Live Notification Center Trigger */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => setNotificationCenterOpen(true)}
-                className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 relative transition-all"
+                className="p-1 sm:p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 relative transition"
                 aria-label="Open Live Notification Center"
                 title={language === 'ar' ? 'الإشعارات والتنبيهات الفورية' : 'Notifications & Live Alerts'}
               >
                 <Bell className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
                 {(unreadCount > 0 || liveEvents.length > 0) && (
-                  <span className="absolute -top-1 -end-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-[9px] font-mono text-white font-bold flex items-center justify-center animate-pulse">
+                  <span className="absolute -top-1 -end-1 w-3.5 h-3.5 rounded-full bg-rose-500 text-[9px] font-mono text-white font-bold flex items-center justify-center">
                     {unreadCount > 0 ? unreadCount : Math.min(9, liveEvents.length)}
                   </span>
                 )}
               </button>
               {alertsOpen && (
-                <div className="absolute end-0 mt-2 w-84 max-h-[420px] overflow-y-auto z-40 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-3.5 space-y-3">
+                <div className="absolute end-0 mt-2 w-84 max-h-[420px] overflow-y-auto z-40 bg-white dark:bg-[#0B1221] border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl p-3.5 space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      <span className="text-xs font-semibold text-slate-900 dark:text-white">
-                        {language === 'ar' ? 'حالة المنصة والتنبيهات' : 'System Status & Alerts'}
-                      </span>
-                    </div>
+                    <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {language === 'ar' ? 'حالة المنصة والتنبيهات' : 'System Status & Alerts'}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setAlertsOpen(false)}
@@ -803,36 +1007,6 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                       {language === 'ar' ? 'إغلاق' : 'Close'}
                     </button>
                   </div>
-
-                  {/* System Services Status */}
-                  <div className="p-2.5 rounded bg-slate-50 dark:bg-[#0F172A] border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">
-                      {language === 'ar' ? 'حالة الربط وتدفق الأسعار' : 'Active Integrations & Market Feed'}
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
-                      <div className="flex items-center gap-1.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${activeSchedule.isOpen ? 'bg-emerald-500' : 'bg-rose-400'}`} />
-                        <span>{marketRegion}: {activeSchedule.isOpen ? 'LIVE' : 'FROZEN CLOSE'}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${liveTicks?.commoditiesOpen ? 'bg-emerald-500' : 'bg-amber-400'}`} />
-                        <span>Metals/FX: {liveTicks?.commoditiesOpen ? 'LIVE' : 'WEEKEND'}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        <span>TradingView: Active</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        <span>Clock Sync: 1s</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 pt-1">
-                    Live Market Events &amp; Anomalies ({liveEvents.length})
-                  </div>
-
                   <div className="space-y-2">
                     {liveEvents.slice(0, 8).map((ev) => (
                       <div
@@ -869,10 +1043,10 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
             <button
               type="button"
               onClick={() => setProfileModalOpen(true)}
-              className={`px-2 sm:px-2.5 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+              className={`px-1.5 sm:px-2.5 py-1 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                 user
-                  ? 'border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  : 'bg-sky-600 hover:bg-sky-700 text-white'
+                  ? 'border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'bg-sky-600 hover:bg-sky-500 text-white'
               }`}
               aria-label={t.topBar.profile}
             >
@@ -908,35 +1082,35 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
         )}
 
         {/* Mobile Global Search Bar */}
-        <div className="md:hidden px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] w-full max-w-full">
+        <div className="md:hidden px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--surface-panel)] w-full max-w-full">
           <StockSearchBar mode="global" className="w-full" />
         </div>
 
-        {/* Live Multi-Market 1-Second Telemetry, Status & Commodity Ribbon */}
-        <div className="bg-slate-100/90 dark:bg-[#0c1322] border-b border-slate-200 dark:border-slate-800/80 px-3 py-2 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-x-3 shrink-0 select-none w-full max-w-full">
+        {/* Live Multi-Market 1-Second Telemetry Ribbon */}
+        <div className="bg-[var(--surface-elevated)] border-b border-[var(--border-hairline)] px-3 sm:px-4 py-1 text-[11px] flex items-center overflow-x-auto no-scrollbar gap-x-3 shrink-0 select-none w-full max-w-full">
           {/* Active Market Local Clock (1s Live) & Open/Closed Status */}
           <div className="flex items-center gap-2 shrink-0 font-mono">
-            <Clock className={`w-3.5 h-3.5 shrink-0 ${activeSchedule.isOpen ? 'text-emerald-500 animate-pulse' : 'text-amber-500'}`} />
+            <Clock className={`w-3.5 h-3.5 shrink-0 ${activeSchedule.isOpen ? 'text-emerald-500' : 'text-amber-500'}`} />
             <span className="font-semibold text-slate-700 dark:text-slate-300">
-              {activeProfile?.flag} {activeSchedule.timezoneShort}:
+              {activeProfile?.flag} {activeSchedule.timezoneShort}
             </span>
             <span className="text-sky-600 dark:text-sky-400 font-bold tabular-nums">
               {activeSchedule.localTimeStr}
             </span>
             <span
-              className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-wide ${
+              className={`text-[10px] font-bold tracking-wide ${
                 activeSchedule.isOpen
-                  ? 'bg-emerald-500/20 text-emerald-500 border border-emerald-500/40'
+                  ? 'text-emerald-500'
                   : activeSchedule.phase === 'PRE_OPEN' || activeSchedule.phase === 'LUNCH_BREAK'
-                    ? 'bg-amber-500/20 text-amber-500 border border-amber-500/40'
-                    : 'bg-rose-500/15 text-rose-500 border border-rose-500/30'
+                    ? 'text-amber-500'
+                    : 'text-rose-500'
               }`}
             >
-              {language === 'ar' ? activeSchedule.statusLabelAr : activeSchedule.statusLabelEn}
+              · {language === 'ar' ? activeSchedule.statusLabelAr : activeSchedule.statusLabelEn}
             </span>
           </div>
 
-          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3 w-px bg-slate-300 dark:bg-slate-800 shrink-0" />
 
           {/* Active Region Benchmark Index (1s Live Tick) */}
           <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
@@ -958,100 +1132,132 @@ export const TerminalLayout: React.FC<{ children: React.ReactNode }> = ({ childr
                   ? overview?.egx0Feed?.indices[0]?.dayPct ?? 0
                   : regionSnapshot?.mainIndexChangePct ?? activeProfile?.mainIndexChangePct ?? 0);
               return (
-                <span className={pct >= 0 ? 'text-emerald-500 font-semibold' : 'text-rose-500 font-semibold'}>
-                  ({pct >= 0 ? '+' : ''}
+                <span
+                  dir="ltr"
+                  className={pct >= 0 ? 'text-emerald-500 font-semibold' : 'text-rose-500 font-semibold'}
+                >
+                  ({pct >= 0 ? '▲ +' : '▼ '}
                   {pct.toFixed(2)}%)
                 </span>
               );
             })()}
           </div>
 
-          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3 w-px bg-slate-300 dark:bg-slate-800 shrink-0" />
 
-          {/* Live Spot Gold & Egypt 21K Converted to Active App Currency */}
+          {/* Live 24K Primary Gold & XAU Spot Converted to Active App Currency */}
           <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
             <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
               <Coins className="w-3 h-3" />
-              {language === 'ar' ? 'الذهب' : 'XAU'}:
+              {language === 'ar' ? 'ذهب 24K' : '24K/g'}:
             </span>
             <span className="font-bold text-slate-900 dark:text-white">
               {formatRegionalPrice(
-                liveTicks?.commodities['gold-spot']?.priceUsd ?? 2685.4,
+                liveTicks?.commodities['gold-24k-eg']?.priceUsd ??
+                  (liveTicks?.commodities['gold-spot']?.priceUsd ?? DEFAULT_SPOT_GOLD_USD) / TROY_OZ_GRAMS,
                 'USD',
                 currency,
-                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07,
+                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? DEFAULT_USD_EGP,
               )}
             </span>
-            {liveTicks && liveTicks.commoditiesOpen === false && (
-              <span className="text-[9px] px-1 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                {language === 'ar' ? 'مغلق' : 'FROZEN'}
-              </span>
-            )}
             <span className="hidden xl:inline text-slate-500 dark:text-slate-400">
-              ({language === 'ar' ? 'عيار 21:' : '21K:'}{' '}
+              ({language === 'ar' ? 'الأونصة:' : 'XAU/oz:'}{' '}
               {formatRegionalPrice(
-                liveTicks?.commodities['gold-21k-eg']?.priceUsd ?? 76.3,
+                liveTicks?.commodities['gold-spot']?.priceUsd ?? DEFAULT_SPOT_GOLD_USD,
                 'USD',
                 currency,
-                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07,
+                liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? DEFAULT_USD_EGP,
               )}
               )
             </span>
           </div>
 
-          <div className="h-3.5 w-px bg-slate-300 dark:bg-slate-700 shrink-0" />
+          <div className="h-3 w-px bg-slate-300 dark:bg-slate-800 shrink-0" />
 
-          {/* Live FX Cross (1s Live Tick) */}
-          <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
-            <div className="flex items-center gap-1">
-              <span className="text-slate-500 dark:text-slate-400">USD/EGP:</span>
-              <span className="font-bold text-slate-900 dark:text-white">
-                {(liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? 54.07).toFixed(3)}
-              </span>
-            </div>
+          {/* Live FX Cross */}
+          <div className="flex items-center gap-1 shrink-0 font-mono tabular-nums">
+            <span className="text-slate-500 dark:text-slate-400">USD/EGP:</span>
+            <span className="font-bold text-slate-900 dark:text-white">
+              {(liveTicks?.fx.usdEgp ?? overview?.usdEgpRate ?? DEFAULT_USD_EGP).toFixed(4)}
+            </span>
           </div>
 
           <div className="ms-auto shrink-0 flex items-center gap-2.5 ps-2">
             <button
               type="button"
               onClick={() => setQuickReportsOpen(true)}
-              className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold inline-flex items-center gap-1 text-[11px]"
-              title={language === 'ar' ? 'تحميل تقارير الإغلاق الشاملة وملفات Excel و CSV' : 'Download Complete Closing Reports, CSV & Excel Data'}
+              className="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold inline-flex items-center gap-1 text-[11px] whitespace-nowrap"
+              title={language === 'ar' ? 'تحميل تقارير PDF الشاملة وملفات Excel و CSV' : 'Download Prepared Executive PDF Reports & CSV'}
             >
               <Download className="w-3 h-3" />
-              <span>{language === 'ar' ? 'تحميل التقارير' : 'Reports & CSV'}</span>
+              <span>{language === 'ar' ? 'تقارير PDF' : 'PDF Reports'}</span>
             </button>
             <span className="text-slate-400">·</span>
             <NavLink
               to="/markets"
-              className="text-sky-600 dark:text-sky-400 hover:underline font-medium inline-flex items-center gap-1"
+              className="text-sky-600 dark:text-sky-400 hover:underline font-medium inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Clock className="w-3 h-3" />
-              <span className="hidden sm:inline">{language === 'ar' ? 'تقويم السوق' : 'Calendar'}</span>
+              <span className="hidden sm:inline">{language === 'ar' ? 'التقويم' : 'Calendar'}</span>
             </NavLink>
             <span className="text-slate-400">·</span>
             <NavLink
               to="/gold"
-              className="text-amber-600 dark:text-amber-400 hover:underline font-medium inline-flex items-center gap-1"
+              className="text-amber-600 dark:text-amber-400 hover:underline font-medium inline-flex items-center gap-1 whitespace-nowrap"
             >
               <Coins className="w-3 h-3" />
-              <span className="hidden sm:inline">{language === 'ar' ? 'الذهب والنفط' : 'Metals & Oil'}</span>
+              <span className="hidden sm:inline">{language === 'ar' ? 'المعادن' : 'Metals'}</span>
             </NavLink>
           </div>
         </div>
 
-        {/* Main Viewport with Smooth Pull-To-Refresh */}
-        <PullToRefresh onRefresh={handleManualRefresh} refreshing={isRefreshingGlobal}>
-          <main className="flex-1 p-3 sm:p-4 md:p-6 overflow-x-hidden w-full max-w-full">{children}</main>
-        </PullToRefresh>
+        {/* Scrollable Workspace Body */}
+        <div ref={mainScrollRef} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col">
+          {/* Main Viewport with Smooth Pull-To-Refresh */}
+          <PullToRefresh onRefresh={handleManualRefresh} refreshing={isRefreshingGlobal}>
+            <main className="flex-1 p-2.5 sm:p-3.5 md:p-4 pb-16 lg:pb-5 overflow-x-hidden w-full max-w-full">{children}</main>
+          </PullToRefresh>
 
-        {/* Compliance / Research Non-Advisory Footer */}
-        <footer className="px-6 py-2.5 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
-          <span>{t.disclaimer}</span>
-          <span className="font-mono">
-            FMIP v2.6 · {language === 'ar' ? '9 أسواق عالمية، معايير أيوفي الشرعية، وحزم سطح المكتب والأندرويد' : '9 Global Markets, AAOIFI Shariah, Electron & Android APK'}
-          </span>
-        </footer>
+          {/* Compliance / Research Non-Advisory Footer */}
+          <footer className="px-4 sm:px-6 py-2 pb-16 lg:pb-2 border-t border-[var(--border-hairline)] bg-[var(--surface-panel)] text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2 mt-auto">
+            <span>{t.disclaimer}</span>
+            <span className="font-mono">
+              FMIP Workstation v2.6 · {language === 'ar' ? '9 أسواق عالمية · ذكاء مؤسسي' : '9 Global Markets · Institutional Intelligence'}
+            </span>
+          </footer>
+        </div>
+
+        {/* Mobile Thumb-Zone Bottom Bar (<= 5 items, >=44px touch targets) */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[var(--surface-panel)] border-t border-[var(--border-hairline)] grid grid-cols-5 items-center"
+        >
+          {[
+            { path: '/', label: language === 'ar' ? 'السوق' : 'Market', icon: LayoutDashboard },
+            { path: '/stocks', label: language === 'ar' ? 'التداول' : 'Trade', icon: CandlestickChart },
+            { path: '/news', label: language === 'ar' ? 'الأخبار' : 'News', icon: Newspaper },
+            { path: '/watchlists', label: language === 'ar' ? 'المتابعة' : 'Watch', icon: Star },
+            { path: '/alerts', label: language === 'ar' ? 'الإشارات' : 'Alerts', icon: BellRing },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.path}
+                to={item.path}
+                className={({ isActive }) =>
+                  `h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                    isActive
+                      ? 'text-sky-500 font-semibold border-t-2 border-sky-500 bg-[var(--surface-elevated)]'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-[68px]">{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </nav>
 
         {/* Global Notification Center Modal */}
         <NotificationCenterModal

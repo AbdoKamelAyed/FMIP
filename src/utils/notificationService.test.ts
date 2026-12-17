@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNotificationPayload } from './notificationService.ts';
+import { buildNotificationPayload, loadNotificationPrefs } from './notificationService.ts';
 
-test('buildNotificationPayload resolves root base paths, Android vibration, and icons cleanly', () => {
+test('buildNotificationPayload resolves root base paths, silent mode, and icons cleanly', () => {
   const payload = buildNotificationPayload(
     {
       title: 'EGX30 Rally Alert',
@@ -15,9 +15,15 @@ test('buildNotificationPayload resolves root base paths, Android vibration, and 
   assert.equal(payload.title, 'EGX30 Rally Alert');
   assert.equal(payload.options.icon, '/pwa-192x192.png');
   assert.equal(payload.options.badge, '/favicon-32x32.png');
+  assert.equal(payload.options.silent, true);
   assert.deepEqual(payload.options.vibrate, [140, 60, 140]);
   assert.equal((payload.options.data as { url: string }).url, '/reports');
   assert.equal(payload.options.renotify, true);
+});
+
+test('loadNotificationPrefs defaults to sound muted (soundEnabled: false)', () => {
+  const prefs = loadNotificationPrefs();
+  assert.equal(prefs.soundEnabled, false);
 });
 
 test('buildNotificationPayload preserves /FMIP/ subpath for GitHub Pages static deployment', () => {

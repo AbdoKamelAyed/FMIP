@@ -2,21 +2,60 @@ import type { DisplayCurrency } from '../shared/types.ts';
 
 export const FX_PER_USD: Record<string, number> = {
   USD: 1.0,
-  EGP: 54.07,
+  EGP: 53.96,
   SAR: 3.75,
   AED: 3.6725,
   EUR: 0.92,
-  GBP: 0.79,
-  JPY: 154.5,
+  GBP: 0.77,
+  JPY: 160.68,
   CNY: 7.24,
   INR: 84.85,
-  HKD: 7.78,
+  HKD: 7.83,
 };
+
+export function syncLiveFxRatesMap(fx?: Partial<{
+  usdEgp: number;
+  eurEgp: number;
+  gbpEgp: number;
+  sarEgp: number;
+  aedEgp: number;
+  sarUsd: number;
+  aedUsd: number;
+  cnyUsd: number;
+  hkdUsd: number;
+  jpyUsd: number;
+  inrUsd: number;
+  gbpUsd: number;
+}> | null): void {
+  if (!fx) return;
+  if (typeof fx.usdEgp === 'number' && Number.isFinite(fx.usdEgp) && fx.usdEgp > 0) {
+    FX_PER_USD.EGP = fx.usdEgp;
+    if (typeof fx.eurEgp === 'number' && Number.isFinite(fx.eurEgp) && fx.eurEgp > 0) {
+      FX_PER_USD.EUR = Number((fx.usdEgp / fx.eurEgp).toFixed(4));
+    }
+    if (typeof fx.gbpEgp === 'number' && Number.isFinite(fx.gbpEgp) && fx.gbpEgp > 0) {
+      FX_PER_USD.GBP = Number((fx.usdEgp / fx.gbpEgp).toFixed(4));
+    }
+    if (typeof fx.sarEgp === 'number' && Number.isFinite(fx.sarEgp) && fx.sarEgp > 0 && !fx.sarUsd) {
+      FX_PER_USD.SAR = Number((fx.usdEgp / fx.sarEgp).toFixed(4));
+    }
+    if (typeof fx.aedEgp === 'number' && Number.isFinite(fx.aedEgp) && fx.aedEgp > 0 && !fx.aedUsd) {
+      FX_PER_USD.AED = Number((fx.usdEgp / fx.aedEgp).toFixed(4));
+    }
+  }
+  if (typeof fx.sarUsd === 'number' && Number.isFinite(fx.sarUsd) && fx.sarUsd > 0) FX_PER_USD.SAR = fx.sarUsd;
+  if (typeof fx.aedUsd === 'number' && Number.isFinite(fx.aedUsd) && fx.aedUsd > 0) FX_PER_USD.AED = fx.aedUsd;
+  if (typeof fx.cnyUsd === 'number' && Number.isFinite(fx.cnyUsd) && fx.cnyUsd > 0) FX_PER_USD.CNY = fx.cnyUsd;
+  if (typeof fx.hkdUsd === 'number' && Number.isFinite(fx.hkdUsd) && fx.hkdUsd > 0) FX_PER_USD.HKD = fx.hkdUsd;
+  if (typeof fx.jpyUsd === 'number' && Number.isFinite(fx.jpyUsd) && fx.jpyUsd > 0) FX_PER_USD.JPY = fx.jpyUsd;
+  if (typeof fx.inrUsd === 'number' && Number.isFinite(fx.inrUsd) && fx.inrUsd > 0) FX_PER_USD.INR = fx.inrUsd;
+  if (typeof fx.gbpUsd === 'number' && Number.isFinite(fx.gbpUsd) && fx.gbpUsd > 0) FX_PER_USD.GBP = fx.gbpUsd;
+}
 
 export function convertCurrency(
   amountInEgp: number,
   currency: DisplayCurrency = 'EGP',
-  usdEgpRate = 54.07,
+  usdEgpRate = FX_PER_USD.EGP,
 ): number {
   if (currency === 'EGP') return amountInEgp;
   return convertBetweenCurrencies(amountInEgp, 'EGP', currency, usdEgpRate);
@@ -26,7 +65,7 @@ export function convertBetweenCurrencies(
   amount: number,
   fromCurrency: string,
   toCurrency: DisplayCurrency | string,
-  usdEgpRate = 54.07,
+  usdEgpRate = FX_PER_USD.EGP,
 ): number {
   const from = (fromCurrency || 'EGP').toUpperCase();
   const to = (toCurrency || 'EGP').toUpperCase();

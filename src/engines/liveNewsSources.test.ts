@@ -55,7 +55,7 @@ test('parseRss2JsonItems maps rss2json payload into typed NewsArticle entries wi
   assert.equal(articles[0].sentimentLabel, 'POSITIVE');
   assert.equal(articles[0].relatedSector, 'Banks');
   assert.ok(articles[0].relatedSymbols.includes('COMI.EGX'));
-  assert.equal(articles[0].publishedAt, '2026-12-06');
+  assert.equal(articles[0].publishedAt, '2026-12-06T09:30:00Z');
 });
 
 test('filterAndSortRegionalNews respects custom topic queries and deduplicates identical titles', () => {

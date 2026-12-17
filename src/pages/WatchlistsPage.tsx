@@ -40,7 +40,7 @@ export const WatchlistsPage: React.FC = () => {
   } = useAppStore();
   const { watchlists, saveWatchlist, deleteWatchlist, user } = useFirebase();
   const isAr = language === 'ar';
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
 
   const [activeId, setActiveId] = useState<string>(watchlists[0]?.id ?? '');
   const [regionFilter, setRegionFilter] = useState<'ALL' | MarketRegion>('ALL');

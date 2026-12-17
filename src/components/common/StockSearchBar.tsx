@@ -19,6 +19,8 @@ export interface BenchmarkOption {
 const REGIONAL_BENCHMARKS: Record<MarketRegion, BenchmarkOption[]> = {
   EGX: [
     { symbol: 'EGX30.INDX', code: 'EGX30', name: 'EGX 30 Benchmark Index', nameAr: 'مؤشر البورصة المصرية الرئيسي EGX 30', sector: 'Index' },
+    { symbol: 'EGX70.INDX', code: 'EGX70', name: 'EGX 70 EWI Index', nameAr: 'مؤشر الأسهم الصغيرة والمتوسطة EGX 70 EWI', sector: 'Index' },
+    { symbol: 'EGX100.INDX', code: 'EGX100', name: 'EGX 100 EWI Index', nameAr: 'مؤشر البورصة الأوسع EGX 100 EWI', sector: 'Index' },
     { symbol: 'SHARIAH.INDX', code: 'EGX33', name: 'EGX 33 Shariah Index', nameAr: 'مؤشر الشريعة الإسلامية EGX 33', sector: 'Index' },
     { symbol: 'USDEGP.FOREX', code: 'USDEGP', name: 'USD / EGP Official Spot Rate', nameAr: 'سعر صرف الدولار مقابل الجنيه المصري', sector: 'FX' },
   ],

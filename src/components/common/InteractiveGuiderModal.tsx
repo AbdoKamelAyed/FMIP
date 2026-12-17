@@ -89,12 +89,12 @@ export const InteractiveGuiderModal: React.FC<InteractiveGuiderModalProps> = ({ 
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs select-none"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 select-none"
       role="dialog"
       aria-modal="true"
       aria-label={isAr ? 'دليل المنصة والتحديثات التفاعلي' : 'Interactive Platform & Updates Guider'}
     >
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col">
+      <div className="fmip-panel shadow-2xl max-w-lg w-full overflow-hidden flex flex-col">
         <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/80 dark:bg-[#0f172a]/80">
           <div className="flex items-center gap-2">
             <span className="p-1.5 bg-sky-500/10 text-sky-500 rounded-lg">

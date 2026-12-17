@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   classifyNewsSentimentAndSector,
   deduplicateAndSortNews,
+  formatNewsTimestamp,
   formatPublishedDate,
   matchEgxSymbolsInText,
   matchRegionSymbolsInText,
@@ -71,7 +72,7 @@ test('NewsParser: parseRssItems extracts CDATA, decodes entities, and detects do
   assert.equal(items.length, 1);
   assert.equal(items[0].title, 'Talaat Moustafa Group & CIB surge on EGX30');
   assert.equal(items[0].sourceDomain, 'Dailynewsegypt');
-  assert.equal(formatPublishedDate(items[0].pubDate), '2026-12-03');
+  assert.equal(formatPublishedDate(items[0].pubDate), '2026-12-03T14:40:57Z');
 });
 
 test('NewsParser: matchEgxSymbolsInText detects English, Arabic, and /stock/ links across archive stocks', () => {
@@ -143,6 +144,45 @@ test('NewsParser: classifyNewsSentimentAndSector and deduplicateAndSortNews hand
   ];
   const deduped = deduplicateAndSortNews(articles);
   assert.equal(deduped.length, 1);
+});
+
+test('NewsParser: deduplicateAndSortNews puts latest timestamps first and formatNewsTimestamp renders UTC timestamps', () => {
+  const olderHighImportance: NewsArticle = {
+    id: 'old-cbe',
+    title: 'Central Bank of Egypt cuts interest rate in October decision',
+    url: 'https://example.com/old',
+    sourceDomain: 'example.com',
+    publishedAt: '2026-10-29T16:00:00Z',
+    language: 'English',
+    tone: 0,
+    sentimentLabel: 'NEUTRAL',
+    relatedSector: 'Banks',
+    relatedSymbols: ['COMI.EGX'],
+    dataSource: 'Google News',
+  };
+  const freshStory: NewsArticle = {
+    id: 'fresh-1',
+    title: 'EGX intraday turnover accelerates in afternoon trading',
+    url: 'https://example.com/fresh',
+    sourceDomain: 'example.com',
+    publishedAt: '2026-12-17T10:15:00Z',
+    language: 'English',
+    tone: 1.2,
+    sentimentLabel: 'POSITIVE',
+    relatedSector: 'Financial Services',
+    relatedSymbols: [],
+    dataSource: 'Daily News Egypt',
+  };
+
+  const sorted = deduplicateAndSortNews([olderHighImportance, freshStory]);
+  assert.equal(sorted.length, 2);
+  assert.equal(sorted[0].id, 'fresh-1');
+  assert.equal(sorted[1].id, 'old-cbe');
+
+  const nowMs = Date.parse('2026-12-17T10:35:00Z');
+  assert.equal(formatNewsTimestamp('2026-12-17T10:15:00Z', 'en', nowMs), '20m ago · 2026-12-17 10:15 UTC');
+  assert.equal(formatNewsTimestamp('2026-12-17T10:15:00Z', 'ar', nowMs), 'منذ 20 د · 2026-12-17 10:15 UTC');
+  assert.equal(formatNewsTimestamp('2026-12-03', 'en', nowMs), '2026-12-03');
 });
 
 test('EventDetection: detects HIGH_DIVIDEND_YIELD and EGX0 feed watch signals', () => {

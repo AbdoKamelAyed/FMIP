@@ -10,6 +10,7 @@ import {
 import { ChartFrame } from '../common/ChartFrame.tsx';
 import { EChartBox } from '../charts/EChartBox.tsx';
 import { SUPPORTED_CURRENCIES } from '../../utils/currencyConverter.ts';
+import { FX_PER_USD } from '../../utils/formatters.ts';
 import type { DisplayCurrency, LanguageCode, MacroIndicator } from '../../shared/types.ts';
 
 interface EconomicCalculatorPanelProps {
@@ -31,8 +32,13 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
 
   const latestCbeDeposit = useMemo(() => {
     const found = cbeAndFx.find((m) => m.id.includes('deposit') || m.name.toLowerCase().includes('deposit'));
-    return found?.value ?? 27.25;
+    return found?.value ?? 20.0;
   }, [cbeAndFx]);
+
+  const latestCbeLending = useMemo(() => {
+    const found = cbeAndFx.find((m) => m.id.includes('lending') || m.name.toLowerCase().includes('lending'));
+    return found?.value ?? Number((latestCbeDeposit + 1.0).toFixed(2));
+  }, [cbeAndFx, latestCbeDeposit]);
 
   const latestCpi = useMemo(() => {
     const wb = worldBankMacro.find((m) => m.id === 'wb_egy_cpi');
@@ -52,7 +58,7 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
 
   // Loan amortization state
   const [loanPrincipal, setLoanPrincipal] = useState<number>(500000);
-  const [loanRatePct, setLoanRatePct] = useState<number>(21.5);
+  const [loanRatePct, setLoanRatePct] = useState<number>(latestCbeLending);
   const [loanMonths, setLoanMonths] = useState<number>(36);
 
   // FX parity converter state
@@ -63,7 +69,7 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
   const spotRateForBase = useMemo(() => {
     if (baseCurrency === 'USD') return 1;
     if (baseCurrency === 'EGP') return liveUsdEgp;
-    return CURRENCY_RATES_PER_USD[baseCurrency] ?? 1;
+    return FX_PER_USD[baseCurrency] ?? CURRENCY_RATES_PER_USD[baseCurrency] ?? 1;
   }, [baseCurrency, liveUsdEgp]);
 
   const projection = useMemo(
@@ -202,7 +208,7 @@ export const EconomicCalculatorPanel: React.FC<EconomicCalculatorPanelProps> = (
           </span>
           <span className="hidden sm:inline text-slate-400">·</span>
           <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-            USD/EGP {liveUsdEgp.toFixed(2)} · CBE {latestCbeDeposit.toFixed(2)}%
+            USD/EGP {liveUsdEgp.toFixed(4)} · CBE {latestCbeDeposit.toFixed(2)}% / {latestCbeLending.toFixed(2)}%
           </span>
         </div>
 

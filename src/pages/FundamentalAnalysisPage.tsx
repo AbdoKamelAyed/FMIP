@@ -11,6 +11,10 @@ import {
   formatRegionalPrice,
 } from '../utils/formatters.ts';
 import { INTERNATIONAL_MARKETS } from '../data/internationalMarketsData.ts';
+import {
+  MethodologyDisclosure,
+  ResearchWorkflowBar,
+} from '../components/common/WorkstationPrimitives.tsx';
 import { deriveShariahInputsFromStock, evaluateAaoifiStandard21 } from '../engines/shariahEngine.ts';
 
 type FundamentalTab = 'VALUATION' | 'DIVIDENDS';
@@ -29,7 +33,7 @@ export const FundamentalAnalysisPage: React.FC = () => {
     loading,
     setSelectedSymbol,
   } = useAppStore();
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const [sectorFilter, setSectorFilter] = useState('ALL');
   const [activeTab, setActiveTab] = useState<FundamentalTab>('VALUATION');
@@ -210,23 +214,36 @@ export const FundamentalAnalysisPage: React.FC = () => {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      <ResearchWorkflowBar activeStep="compare" />
+
+      <MethodologyDisclosure
+        title="Valuation Multiples, Yields & AAOIFI Screen"
+        titleAr="مضاعفات التقييم والعوائد وفحص AAOIFI"
+        methodology="Trailing P/E, EPS, dividend yield, market cap weighting, and AAOIFI Standard No. 21 screening thresholds (interest debt <=30%, deposits <=30%, impermissible revenue <=5%)."
+        methodologyAr="مكرر الربحية لآخر ١٢ شهراً، ربحية السهم، عائد التوزيع، وضوابط معيار أيوفي رقم ٢١ الشرعي."
+        assumptions="Relies on latest reported TTM filings from TradingView/Yahoo screeners; missing multiples are excluded rather than imputed."
+        assumptionsAr="يعتمد على أحدث الإفصاحات المنشورة؛ يتم استبعاد المضاعفات غير المتوفرة دون تقديرها."
+        period="TTM / Annual"
+        source={`${marketRegion} Exchange Screener`}
+      />
+
       {/* Valuation & Yield Coverage Summary */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="fmip-panel p-3.5">
           <div className="text-[11px] uppercase text-slate-400">Valued Equities (P/E)</div>
-          <div className="text-xl font-mono font-bold mt-1 text-sky-600 dark:text-sky-400">
+          <div className="text-xl font-mono font-bold mt-1 text-sky-600 dark:text-sky-400 tabular-nums">
             {loading ? '…' : `${coverageStats.withPeCount} / ${coverageStats.total}`}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
             {coverageStats.bothCount} with both P/E &amp; Yield
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="fmip-panel p-3.5">
           <div className="text-[11px] uppercase text-slate-400">
             {marketRegion === 'EGX' ? 'EGX30 P/E Coverage' : `${regionProfile.mainIndexName} Leaders P/E`}
           </div>
-          <div className="text-xl font-mono font-bold mt-1 text-emerald-500">
+          <div className="text-xl font-mono font-bold mt-1 text-emerald-500 tabular-nums">
             {loading
               ? '…'
               : `${coverageStats.egx30PeCount} / ${coverageStats.egx30Count || coverageStats.total}`}
@@ -235,20 +252,20 @@ export const FundamentalAnalysisPage: React.FC = () => {
             {regionProfile.exchangeName} Live
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="fmip-panel p-3.5">
           <div className="text-[11px] uppercase text-slate-400">
             Median {marketRegion} P/E
           </div>
-          <div className="text-xl font-mono font-bold mt-1">
+          <div className="text-xl font-mono font-bold mt-1 tabular-nums">
             {coverageStats.medianPe !== null ? `${coverageStats.medianPe.toFixed(2)}x` : '—'}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
             {sectorFilter === 'ALL' ? `All active ${marketRegion} sectors` : sectorFilter}
           </div>
         </div>
-        <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827]">
+        <div className="fmip-panel p-3.5">
           <div className="text-[11px] uppercase text-slate-400">Paying Dividend Yield</div>
-          <div className="text-xl font-mono font-bold mt-1 text-emerald-500">
+          <div className="text-xl font-mono font-bold mt-1 text-emerald-500 tabular-nums">
             {coverageStats.avgYield !== null ? `${coverageStats.avgYield.toFixed(2)}%` : '—'}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
@@ -363,8 +380,8 @@ export const FundamentalAnalysisPage: React.FC = () => {
       </div>
 
       {/* Valuation Multiples & Corporate Dividend Calendar */}
-      <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      <div className="fmip-panel overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-sm font-semibold me-2">
               {regionProfile.countryName} Valuation &amp; Fundamentals ({valuedStocks.length} Valued)

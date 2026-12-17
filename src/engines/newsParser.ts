@@ -108,16 +108,50 @@ export function parseRssItems(xml: string, defaultDomain = 'rss'): ParsedRssItem
 }
 
 export function formatPublishedDate(rawDate: string): string {
-  if (!rawDate) return new Date().toISOString().slice(0, 10);
-  const compactMatch = rawDate.match(/^(\d{4})(\d{2})(\d{2})T/);
+  if (!rawDate) return new Date().toISOString().slice(0, 19) + 'Z';
+  const trimmed = rawDate.trim();
+  // GDELT compact UTC timestamp: e.g. 20261217T113000Z or 20261217T113000
+  const compactMatch = trimmed.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/);
   if (compactMatch) {
-    return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}`;
+    return `${compactMatch[1]}-${compactMatch[2]}-${compactMatch[3]}T${compactMatch[4]}:${compactMatch[5]}:${compactMatch[6]}Z`;
   }
-  const ts = Date.parse(rawDate);
+  const spaceDateMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})$/);
+  if (spaceDateMatch) {
+    return `${spaceDateMatch[1]}T${spaceDateMatch[2]}Z`;
+  }
+  const ts = Date.parse(trimmed);
   if (Number.isFinite(ts)) {
-    return new Date(ts).toISOString().slice(0, 10);
+    return new Date(ts).toISOString().slice(0, 19) + 'Z';
   }
-  return new Date().toISOString().slice(0, 10);
+  return new Date().toISOString().slice(0, 19) + 'Z';
+}
+
+export function formatNewsTimestamp(
+  publishedAt: string,
+  language: 'en' | 'ar' = 'en',
+  nowMs: number = Date.now(),
+): string {
+  if (!publishedAt) return '';
+  const hasTime = publishedAt.includes('T') || /\d{2}:\d{2}/.test(publishedAt);
+  const normalized = publishedAt.includes('T') ? publishedAt : publishedAt.replace(' ', 'T');
+  const ts = Date.parse(normalized);
+  if (!Number.isFinite(ts)) return publishedAt;
+
+  const datePart = new Date(ts).toISOString().slice(0, 10);
+  if (!hasTime) return datePart;
+
+  const hm = new Date(ts).toISOString().slice(11, 16);
+  const diffMin = Math.round((nowMs - ts) / 60_000);
+  if (diffMin >= 0 && diffMin < 60) {
+    const rel = language === 'ar' ? (diffMin <= 1 ? 'الآن' : `منذ ${diffMin} د`) : diffMin <= 1 ? 'Just now' : `${diffMin}m ago`;
+    return `${rel} · ${datePart} ${hm} UTC`;
+  }
+  if (diffMin >= 60 && diffMin < 24 * 60) {
+    const hrs = Math.floor(diffMin / 60);
+    const rel = language === 'ar' ? `منذ ${hrs} س` : `${hrs}h ago`;
+    return `${rel} · ${datePart} ${hm} UTC`;
+  }
+  return `${datePart} ${hm} UTC`;
 }
 
 const SECTOR_KEYWORDS: [string, string[]][] = [
@@ -568,8 +602,19 @@ export function deduplicateAndSortNews(articles: NewsArticle[]): NewsArticle[] {
     scored.push({ article: art, score: importanceScore });
   }
 
+  const toTs = (raw: string): number => {
+    const norm = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    const ms = Date.parse(norm);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+
   return scored
     .sort((a, b) => {
+      const tsA = toTs(a.article.publishedAt);
+      const tsB = toTs(b.article.publishedAt);
+      const minA = Math.floor(tsA / 60_000);
+      const minB = Math.floor(tsB / 60_000);
+      if (minB !== minA) return minB - minA;
       if (b.score !== a.score) return b.score - a.score;
       return b.article.publishedAt.localeCompare(a.article.publishedAt);
     })

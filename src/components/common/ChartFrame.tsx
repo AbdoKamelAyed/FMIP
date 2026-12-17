@@ -29,34 +29,34 @@ export const ChartFrame: React.FC<ChartFrameProps> = ({
 
   return (
     <section
-      className={`border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg flex flex-col ${className}`}
+      className={`fmip-panel flex flex-col overflow-hidden ${className}`}
     >
-      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 tracking-tight">
+      <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 tracking-tight truncate">
             {title}
           </h3>
           {subtitle && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{subtitle}</p>
           )}
         </div>
-        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="flex flex-wrap items-center gap-1.5">{actions}</div>}
       </div>
 
       <div className="p-3 flex-1 min-h-0">{children}</div>
 
-      <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0F172A]/70 text-[11px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span>Source: {footer.dataSource}</span>
+      <div className="px-4 py-2 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#080D19] text-[10.5px] font-mono text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span>{footer.dataSource.replace(/TradingView\s*/gi, 'FMIP Native ')}</span>
         <span>·</span>
-        <span>Updated: {footer.lastUpdated}</span>
+        <span>{footer.lastUpdated}</span>
         <span>·</span>
-        <span>TF: {footer.timeframe}</span>
+        <span>{footer.timeframe}</span>
         <span>·</span>
         <span>
           {footer.currency} ({footer.units})
         </span>
         <span>·</span>
-        <span className={`font-medium ${statusColor}`}>{footer.dataStatus}</span>
+        <span className={`font-semibold ${statusColor}`}>{footer.dataStatus}</span>
       </div>
     </section>
   );

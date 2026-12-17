@@ -1,11 +1,26 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Crosshair,
+  Layers,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  ScanSearch,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { useAppStore } from '../store/useAppStore.ts';
 import { ChartFrame } from '../components/common/ChartFrame.tsx';
 import { CompanyLogo } from '../components/common/CompanyLogo.tsx';
 import { StockSearchBar } from '../components/common/StockSearchBar.tsx';
 import {
+  MethodologyDisclosure,
+  ResearchWorkflowBar,
+} from '../components/common/WorkstationPrimitives.tsx';
+import {
   LightweightPriceChart,
+  type LightweightPriceChartHandle,
   type PriceChartStyle,
 } from '../components/charts/LightweightPriceChart.tsx';
 import { EChartBox } from '../components/charts/EChartBox.tsx';
@@ -69,10 +84,12 @@ export const TechnicalAnalysisPage: React.FC = () => {
     chartSymbol,
     timeframe,
     currency,
+    language,
     setChartSymbol,
     setTimeframe,
   } = useAppStore();
-  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 54.07;
+  const isAr = language === 'ar';
+  const usdEgp = liveTicks?.fx?.usdEgp ?? overview?.usdEgpRate ?? 53.96;
   const regionProfile = INTERNATIONAL_MARKETS[marketRegion] ?? INTERNATIONAL_MARKETS.EGX;
   const marketSched = useMemo(() => computeMarketSchedule(marketRegion, new Date()), [marketRegion]);
   const activeStock = useMemo(() => {
@@ -94,9 +111,14 @@ export const TechnicalAnalysisPage: React.FC = () => {
   }, [stocks, chartSymbol, liveTicks]);
   const nativeCur = activeStock?.currency ?? (marketRegion === 'EGX' ? 'EGP' : regionProfile.currencyCode);
 
+  const chartRef = useRef<LightweightPriceChartHandle | null>(null);
   const [chartStyle, setChartStyle] = useState<PriceChartStyle>('CANDLESTICK');
   const [specMode, setSpecMode] = useState<SpecializedMode>('STANDARD');
   const [subMode, setSubMode] = useState<SubIndicatorMode>('RSI');
+  const [overlaysOpen, setOverlaysOpen] = useState(false);
+  const [drawHorizontalMode, setDrawHorizontalMode] = useState(false);
+  const [userLevels, setUserLevels] = useState<number[]>([]);
+  const [chartFullscreen, setChartFullscreen] = useState(false);
   const [overlays, setOverlays] = useState({
     sma20: true,
     ema50: true,
@@ -121,6 +143,11 @@ export const TechnicalAnalysisPage: React.FC = () => {
 
   const [microstructure, setMicrostructure] = useState<OrderBookMicrostructurePayload | null>(null);
   const [loadingOrderbook, setLoadingOrderbook] = useState(false);
+
+  useEffect(() => {
+    setUserLevels([]);
+    setDrawHorizontalMode(false);
+  }, [chartSymbol]);
 
   const symRegion = useMemo(() => inferRegionFromSymbol(chartSymbol), [chartSymbol]);
   const symSched = useMemo(() => computeMarketSchedule(symRegion, new Date()), [symRegion]);
@@ -150,7 +177,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
           setStructure(json.structure ?? null);
           setFallbackSnap(json.snapshotFallback ?? null);
           setMsg(json.message ?? '');
-          setSource(json.source ?? 'Live TradingView & Yahoo Feed');
+          setSource(json.source ?? 'FMIP Live Market Feed');
         })
         .catch(() => {
           if (active && !silent) setBarsAvailable(false);
@@ -499,246 +526,380 @@ export const TechnicalAnalysisPage: React.FC = () => {
   const vpBins = microstructure?.volumeProfile ?? [];
   const pocBin = vpBins.find((b) => b.isPoc);
 
+  const activeOverlayCount = Object.values(overlays).filter(Boolean).length;
+
   return (
-    <div className="space-y-6">
-      {/* Instrument Header with Company Logo & Universal Code Search */}
-      <div className="p-4 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <CompanyLogo
-              code={chartSymbol.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
-              symbol={chartSymbol}
-              name={activeStock?.name}
-              logoid={activeStock?.logoid}
-              size="md"
-            />
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-sm font-bold text-sky-600 dark:text-sky-400">
-                  {chartSymbol}
-                </span>
-                {activeStock && (
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {activeStock.name} · {activeStock.sector}
+    <div className="space-y-4">
+      <ResearchWorkflowBar activeStep="analyze" />
+
+      <MethodologyDisclosure
+        title="Technical Indicators & Swing Structure"
+        titleAr="المؤشرات الفنية والهيكل السعري"
+        methodology="Wilder RSI(14), EMA/SMA, MACD(12,26,9), Bollinger Bands(20,2), ATR(14), VWAP, Classic Pivots & 120-bar Fibonacci swings computed strictly from fetched OHLCV bars."
+        methodologyAr="مؤشر القوة النسبية RSI(14) والمتوسطات المتحركة وMACD وبولينجر وATR وVWAP ونقاط الارتكاز ومستويات فيبوناتشي لآخر ١٢٠ شمعة."
+        assumptions="Assumes continuous bar timestamps without unadjusted corporate-action gaps; Volume Profile uses session OHLCV approximation when L2 depth is unavailable."
+        assumptionsAr="يفترض استمرارية الشموع التاريخية؛ يعتمد توزيع الحجم السعري على تقريب بيانات الجلسة عند غياب عمق الأوامر L2."
+        period={timeframe.toUpperCase()}
+        source={source}
+      />
+
+      {/* Native Chart Workspace Header */}
+      <div
+        className={`${
+          chartFullscreen
+            ? 'fixed inset-0 z-50 overflow-y-auto bg-[var(--surface-canvas)] p-4 sm:p-5 space-y-4'
+            : 'space-y-4'
+        }`}
+      >
+        <div className="fmip-panel p-3.5 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <CompanyLogo
+                code={chartSymbol.replace(/\.(EGX|INDX|FOREX|US|SR|DFM|ADX|SS|SZ|HK|NS|BO)$/, '')}
+                symbol={chartSymbol}
+                name={activeStock?.name}
+                logoid={activeStock?.logoid}
+                size="md"
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-sky-600 dark:text-sky-400">
+                    {chartSymbol}
                   </span>
-                )}
-                <span
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
-                    (continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
-                      ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
-                      : 'bg-sky-500/10 text-sky-400 border border-sky-500/25'
-                  }`}
-                >
+                  {activeStock && (
+                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
+                      {activeStock.name} · {activeStock.sector}
+                    </span>
+                  )}
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold ${
                       (continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
-                        ? 'bg-emerald-500 animate-pulse'
-                        : 'bg-sky-400'
-                    }`}
-                  />
-                  {(continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
-                    ? `REAL-TIME LIVE${liveTicks?.timestamp ? ` · ${new Date(liveTicks.timestamp).toLocaleTimeString()}` : ''}`
-                    : `SESSION ${liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr}`}
-                </span>
-              </div>
-              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                Last:{' '}
-                <strong className="text-slate-900 dark:text-white">
-                  {chartSymbol.includes('INDX')
-                    ? `${(
-                        liveBars[liveBars.length - 1]?.close ??
-                        liveTicks?.indices?.[symRegion]?.price ??
-                        0
-                      ).toLocaleString('en-US', { maximumFractionDigits: 2 })} PTS`
-                    : formatRegionalPrice(
-                        microstructure?.topOfBook?.last ??
-                          liveBars[liveBars.length - 1]?.close ??
-                          activeStock?.close ??
-                          null,
-                        nativeCur,
-                        currency,
-                        usdEgp,
-                      )}
-                </strong>
-                {(activeStock || microstructure?.topOfBook || liveTicks?.indices?.[symRegion]) && (
-                  <span
-                    className={`ms-2 ${
-                      (microstructure?.topOfBook?.changePercent ??
-                        activeStock?.changePercent ??
-                        liveTicks?.indices?.[symRegion]?.changePct ??
-                        0) >= 0
-                        ? 'text-emerald-500'
-                        : 'text-rose-500'
+                        ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30'
+                        : 'bg-sky-500/10 text-sky-400 border border-sky-500/25'
                     }`}
                   >
-                    {formatSignedPct(
-                      microstructure?.topOfBook?.changePercent ??
-                        activeStock?.changePercent ??
-                        liveTicks?.indices?.[symRegion]?.changePct ??
-                        0,
-                    )}
+                    {(continuous24h ? isGlobalCommoditiesMarketOpen() : symSched.isOpen)
+                      ? `${isAr ? 'مباشر لحظي' : 'LIVE FEED'}${liveTicks?.timestamp ? ` · ${new Date(liveTicks.timestamp).toLocaleTimeString()}` : ''}`
+                      : `${isAr ? 'جلسة' : 'SESSION'} ${liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr}`}
                   </span>
-                )}
+                </div>
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {isAr ? 'آخر سعر:' : 'Last:'}{' '}
+                  <strong className="text-slate-900 dark:text-white">
+                    {chartSymbol.includes('INDX')
+                      ? `${(
+                          liveBars[liveBars.length - 1]?.close ??
+                          liveTicks?.indices?.[symRegion]?.price ??
+                          0
+                        ).toLocaleString('en-US', { maximumFractionDigits: 2 })} PTS`
+                      : formatRegionalPrice(
+                          microstructure?.topOfBook?.last ??
+                            liveBars[liveBars.length - 1]?.close ??
+                            activeStock?.close ??
+                            null,
+                          nativeCur,
+                          currency,
+                          usdEgp,
+                        )}
+                  </strong>
+                  {(activeStock || microstructure?.topOfBook || liveTicks?.indices?.[symRegion]) && (
+                    <span
+                      className={`ms-2 ${
+                        (microstructure?.topOfBook?.changePercent ??
+                          activeStock?.changePercent ??
+                          liveTicks?.indices?.[symRegion]?.changePct ??
+                          0) >= 0
+                          ? 'text-emerald-500'
+                          : 'text-rose-500'
+                      }`}
+                    >
+                      {formatSignedPct(
+                        microstructure?.topOfBook?.changePercent ??
+                          activeStock?.changePercent ??
+                          liveTicks?.indices?.[symRegion]?.changePct ??
+                          0,
+                      )}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <StockSearchBar
+                mode="selector"
+                value={chartSymbol}
+                onSelect={setChartSymbol}
+                includeBenchmarks={true}
+                className="w-60 sm:w-72"
+              />
+
+              <div className="inline-flex border border-slate-200 dark:border-slate-700 rounded-lg overflow-hidden">
+                {(['1h', '1d', '1w', '1m'] as const).map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setTimeframe(tf)}
+                    className={`px-2.5 py-1.5 text-xs font-mono ${
+                      timeframe === tf
+                        ? 'bg-sky-600 text-white font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {tf.toUpperCase()}
+                  </button>
+                ))}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <StockSearchBar
-              mode="selector"
-              value={chartSymbol}
-              onSelect={setChartSymbol}
-              includeBenchmarks={true}
-              className="w-72"
-            />
-
-            <div className="inline-flex border border-slate-200 dark:border-slate-700 rounded overflow-hidden">
-              {(['1h', '1d', '1w', '1m'] as const).map((tf) => (
+          {/* Native Chart Style, Overlays Popover, Drawing & Zoom Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-2.5 border-t border-slate-100 dark:border-slate-800/80">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  ['CANDLESTICK', isAr ? 'شموع' : 'Candles'],
+                  ['HOLLOW_CANDLES', isAr ? 'مفرغة' : 'Hollow'],
+                  ['HEIKIN_ASHI', 'Heikin Ashi'],
+                  ['OHLC', 'OHLC'],
+                  ['BASELINE', isAr ? 'خط أساس' : 'Baseline'],
+                  ['AREA', isAr ? 'مساحة' : 'Area'],
+                  ['LINE', isAr ? 'خطي' : 'Line'],
+                ] as [PriceChartStyle, string][]
+              ).map(([st, lbl]) => (
                 <button
-                  key={tf}
+                  key={st}
                   type="button"
-                  onClick={() => setTimeframe(tf)}
-                  className={`px-2.5 py-1.5 text-xs font-mono ${
-                    timeframe === tf
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  onClick={() => {
+                    setSpecMode('STANDARD');
+                    setChartStyle(st);
+                  }}
+                  className={`px-2 py-1 rounded border text-[11px] font-mono transition ${
+                    specMode === 'STANDARD' && chartStyle === st
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  {tf.toUpperCase()}
+                  {lbl}
+                </button>
+              ))}
+              {(
+                [
+                  ['RENKO', 'Renko'],
+                  ['KAGI', 'Kagi'],
+                  ['THREE_LINE_BREAK', '3-Line'],
+                  ['PNF', 'P&F'],
+                  ['VOLUME_PROFILE', isAr ? 'بصمة الحجم' : 'Vol Profile'],
+                ] as [SpecializedMode, string][]
+              ).map(([sm, lbl]) => (
+                <button
+                  key={sm}
+                  type="button"
+                  onClick={() => setSpecMode(sm)}
+                  className={`px-2 py-1 rounded border text-[11px] font-mono transition ${
+                    specMode === sm
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {lbl}
                 </button>
               ))}
             </div>
-          </div>
-        </div>
 
-        {/* Chart & Kindle Types Selector */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs pt-2 border-t border-slate-100 dark:border-slate-800/80">
-          {(
-            [
-              ['CANDLESTICK', 'Candles'],
-              ['HOLLOW_CANDLES', 'Hollow Candles'],
-              ['HEIKIN_ASHI', 'Heikin Ashi'],
-              ['OHLC', 'OHLC Bars'],
-              ['BASELINE', 'Baseline'],
-              ['AREA', 'Area'],
-              ['LINE', 'Line'],
-            ] as [PriceChartStyle, string][]
-          ).map(([st, lbl]) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => {
-                setSpecMode('STANDARD');
-                setChartStyle(st);
-              }}
-              className={`px-2 py-1 rounded border text-[11px] font-mono ${
-                specMode === 'STANDARD' && chartStyle === st
-                  ? 'bg-sky-600 text-white border-sky-600'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-          {(
-            [
-              ['RENKO', 'Renko'],
-              ['KAGI', 'Kagi'],
-              ['THREE_LINE_BREAK', '3-Line Break'],
-              ['PNF', 'Point & Figure'],
-              ['VOLUME_PROFILE', 'Volume Profile'],
-            ] as [SpecializedMode, string][]
-          ).map(([sm, lbl]) => (
-            <button
-              key={sm}
-              type="button"
-              onClick={() => setSpecMode(sm)}
-              className={`px-2 py-1 rounded border text-[11px] font-mono ${
-                specMode === sm
-                  ? 'bg-amber-600 text-white border-amber-600'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {lbl}
-            </button>
-          ))}
-        </div>
-      </div>
+            <div className="flex flex-wrap items-center gap-1.5 relative">
+              <button
+                type="button"
+                onClick={() => setOverlaysOpen((o) => !o)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-mono ${
+                  overlaysOpen || activeOverlayCount > 0
+                    ? 'border-sky-500/50 text-sky-500 bg-sky-500/10'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>
+                  {isAr ? `المؤشرات (${activeOverlayCount})` : `Overlays (${activeOverlayCount})`}
+                </span>
+              </button>
 
-      {/* Overlays Checkboxes */}
-      <div className="flex flex-wrap items-center gap-3 text-xs px-1">
-        {(
-          [
-            ['sma20', 'SMA 20'],
-            ['ema50', 'EMA 50'],
-            ['ema200', 'EMA 200'],
-            ['bollinger', 'Bollinger (20,2)'],
-            ['vwap', 'VWAP'],
-            ['supertrend', 'SuperTrend (10,3)'],
-            ['psar', 'Parabolic SAR'],
-            ['ichimoku', 'Ichimoku (9/26)'],
-            ['levels', 'Support / Resistance'],
-            ['fib', 'Fibonacci Retracement'],
-          ] as const
-        ).map(([k, lbl]) => (
-          <label key={k} className="inline-flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={overlays[k]}
-              onChange={(e) => setOverlays({ ...overlays, [k]: e.target.checked })}
-              className="rounded border-slate-400"
-            />
-            <span>{lbl}</span>
-          </label>
-        ))}
-      </div>
+              {specMode === 'STANDARD' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setDrawHorizontalMode((d) => !d)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-mono ${
+                      drawHorizontalMode
+                        ? 'bg-sky-600 text-white border-sky-600'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                    title={isAr ? 'اضغط على الشارت لرسم خط أفقي' : 'Click chart to draw horizontal price line'}
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'رسم خط سعر' : 'H-Line'}</span>
+                  </button>
 
-      {/* Main Chart */}
-      {loadingBars ? (
-        <div className="p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg text-xs font-mono text-slate-400">
-          Loading {timeframe.toUpperCase()} OHLCV series for {chartSymbol}...
-        </div>
-      ) : barsAvailable && liveBars.length > 0 ? (
-        <ChartFrame
-          title={`${chartSymbol} — ${specMode === 'STANDARD' ? chartStyle.replace(/_/g, ' ') : specMode.replace(/_/g, ' ')}`}
-          subtitle="Interactive OHLCV, live TradingView session candles & technical overlay workspace"
-          footer={{
-            dataSource: liveBars[liveBars.length - 1]?.source ?? source,
-            lastUpdated: liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr,
-            timeframe: timeframe.toUpperCase(),
-            currency: chartSymbol.includes('INDX') ? 'PTS' : nativeCur,
-            units: specMode === 'VOLUME_PROFILE' ? 'Volume by Price' : 'Price & Volume',
-            dataStatus: 'VERIFIED',
-          }}
-        >
-          {specMode === 'STANDARD' ? (
-            <LightweightPriceChart
-              bars={liveBars}
-              indicators={indicators}
-              structure={structure}
-              chartStyle={chartStyle}
-              overlays={overlays}
-              nativeCurrency={nativeCur}
-              height={420}
-            />
-          ) : (
-            specializedOption && <EChartBox option={specializedOption} height={420} />
-          )}
-        </ChartFrame>
-      ) : (
-        <div className="p-6 border border-amber-500/40 bg-white dark:bg-[#111827] rounded-lg text-xs space-y-2">
-          <div className="font-semibold text-amber-500">
-            Historical Multi-Year Bar Archive Not Present for {chartSymbol} ({timeframe.toUpperCase()})
-          </div>
-          <p className="text-slate-600 dark:text-slate-300">{msg}</p>
-          {fallbackSnap && (
-            <div className="font-mono text-slate-400">
-              Latest Snapshot: Close {fallbackSnap.close} {fallbackSnap.currency} · EMA50{' '}
-              {fallbackSnap.ema50 ?? '—'} · EMA200 {fallbackSnap.ema200 ?? '—'}
+                  {userLevels.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setUserLevels([])}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-500/40 text-rose-500 hover:bg-rose-500/10 text-[11px] font-mono"
+                      title={isAr ? 'مسح الخطوط المرسومة' : 'Clear drawn lines'}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{userLevels.length}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => chartRef.current?.zoomIn()}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="Zoom in chart"
+                    title={isAr ? 'تكبير' : 'Zoom In'}
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chartRef.current?.zoomOut()}
+                    className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="Zoom out chart"
+                    title={isAr ? 'تصغير' : 'Zoom Out'}
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => chartRef.current?.fitContent()}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-mono"
+                    title={isAr ? 'ملاءمة النطاق' : 'Fit All'}
+                  >
+                    <ScanSearch className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'ملاءمة' : 'Fit'}</span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setChartFullscreen((f) => !f)}
+                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Toggle fullscreen chart"
+                title={isAr ? 'ملء الشاشة' : 'Toggle Fullscreen'}
+              >
+                {chartFullscreen ? (
+                  <Minimize2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              {overlaysOpen && (
+                <div className="absolute top-9 end-0 z-30 w-64 p-3 fmip-panel shadow-xl grid grid-cols-1 gap-2 text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-1.5">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {isAr ? 'طبقات التحليل الفني' : 'Chart Overlays'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOverlaysOpen(false)}
+                      className="text-[11px] text-sky-500 hover:underline"
+                    >
+                      {isAr ? 'تم' : 'Done'}
+                    </button>
+                  </div>
+                  {(
+                    [
+                      ['sma20', 'SMA 20'],
+                      ['ema50', 'EMA 50'],
+                      ['ema200', 'EMA 200'],
+                      ['bollinger', 'Bollinger (20,2)'],
+                      ['vwap', 'VWAP'],
+                      ['supertrend', 'SuperTrend (10,3)'],
+                      ['psar', 'Parabolic SAR'],
+                      ['ichimoku', 'Ichimoku (9/26)'],
+                      ['levels', isAr ? 'الدعوم والمقاومات' : 'Support / Resistance'],
+                      ['fib', isAr ? 'تصحيحات فيبوناتشي' : 'Fibonacci Retracement'],
+                    ] as const
+                  ).map(([k, lbl]) => (
+                    <label key={k} className="inline-flex items-center gap-2 cursor-pointer py-0.5">
+                      <input
+                        type="checkbox"
+                        checked={overlays[k]}
+                        onChange={(e) => setOverlays({ ...overlays, [k]: e.target.checked })}
+                        className="rounded border-slate-400"
+                      />
+                      <span className="text-slate-700 dark:text-slate-200">{lbl}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
-      )}
+
+        {/* Main Native Chart */}
+        {loadingBars ? (
+          <div className="fmip-panel p-6 text-xs font-mono text-slate-400">
+            {isAr
+              ? `جاري تحميل الشموع (${timeframe.toUpperCase()}) للأداة ${chartSymbol}...`
+              : `Loading ${timeframe.toUpperCase()} OHLCV series for ${chartSymbol}...`}
+          </div>
+        ) : barsAvailable && liveBars.length > 0 ? (
+          <ChartFrame
+            title={`${chartSymbol} — ${specMode === 'STANDARD' ? chartStyle.replace(/_/g, ' ') : specMode.replace(/_/g, ' ')}`}
+            subtitle={
+              isAr
+                ? 'منصة رسوم بيانية أصلية للشموع اليابانية والمؤشرات اللحظية وأدوات الرسم'
+                : 'Native OHLCV charting terminal with live session prints, crosshair HUD & level drawing'
+            }
+            footer={{
+              dataSource: liveBars[liveBars.length - 1]?.source ?? source,
+              lastUpdated: liveBars[liveBars.length - 1]?.date ?? symSched.localDateStr,
+              timeframe: timeframe.toUpperCase(),
+              currency: chartSymbol.includes('INDX') ? 'PTS' : nativeCur,
+              units: specMode === 'VOLUME_PROFILE' ? 'Volume by Price' : 'Price & Volume',
+              dataStatus: 'VERIFIED',
+            }}
+          >
+            {specMode === 'STANDARD' ? (
+              <LightweightPriceChart
+                ref={chartRef}
+                bars={liveBars}
+                symbol={chartSymbol}
+                indicators={indicators}
+                structure={structure}
+                chartStyle={chartStyle}
+                overlays={overlays}
+                userLevels={userLevels}
+                drawHorizontalMode={drawHorizontalMode}
+                onAddUserLevel={(price) => {
+                  setUserLevels((prev) => [...prev, price]);
+                  setDrawHorizontalMode(false);
+                }}
+                nativeCurrency={nativeCur}
+                height={chartFullscreen ? 540 : 440}
+              />
+            ) : (
+              specializedOption && <EChartBox option={specializedOption} height={chartFullscreen ? 540 : 440} />
+            )}
+          </ChartFrame>
+        ) : (
+          <div className="fmip-panel p-6 border-amber-500/40 text-xs space-y-2">
+            <div className="font-semibold text-amber-500">
+              Historical Multi-Year Bar Archive Not Present for {chartSymbol} ({timeframe.toUpperCase()})
+            </div>
+            <p className="text-slate-600 dark:text-slate-300">{msg}</p>
+            {fallbackSnap && (
+              <div className="font-mono text-slate-400">
+                Latest Snapshot: Close {fallbackSnap.close} {fallbackSnap.currency} · EMA50{' '}
+                {fallbackSnap.ema50 ?? '—'} · EMA200 {fallbackSnap.ema200 ?? '—'}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Sub-indicator Pane + Technical Summary */}
       {liveBars.length > 0 && (
@@ -791,8 +952,8 @@ export const TechnicalAnalysisPage: React.FC = () => {
             <EChartBox option={subIndicatorOption} height={240} />
           </ChartFrame>
 
-          <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg p-4 space-y-3 text-xs">
-            <h3 className="text-sm font-semibold border-b border-slate-200 dark:border-slate-800 pb-2">
+          <div className="fmip-panel p-4 space-y-3 text-xs">
+            <h3 className="text-sm font-semibold border-b border-[var(--border-hairline)] pb-2">
               Latest Technical Readings &amp; Levels
             </h3>
             {lastInd && (
@@ -838,33 +999,33 @@ export const TechnicalAnalysisPage: React.FC = () => {
       )}
 
       {/* Live Session Microstructure, 5m Intraday Trade Tape & Volume Profile Depth */}
-      <div className="border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111827] rounded-lg overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div className="fmip-panel overflow-hidden">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-semibold">
               Session Top-of-Book, Updated Intraday Tape &amp; Volume Profile Depth ({chartSymbol})
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {microstructure?.l2NoticeEn ??
-                'Live TradingView session top-of-book & Yahoo Finance 5-minute intraday prints.'}
+                'Live session top-of-book & 5-minute intraday prints.'}
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadOrderbook()}
             disabled={loadingOrderbook}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs border border-[var(--border-hairline)] rounded hover:bg-[var(--surface-hover)] disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingOrderbook ? 'animate-spin' : ''}`} />
-            Refresh Tape
+            {isAr ? 'تحديث الشريط' : 'Refresh Tape'}
           </button>
         </div>
 
-        {/* TradingView Top-of-Book Strip */}
+        {/* Native Top-of-Book Strip */}
         {microstructure?.topOfBook && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0F172A] text-xs font-mono">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 p-4 border-b border-[var(--border-hairline)] bg-[var(--surface-elevated)] text-xs font-mono">
             <div>
-              <div className="text-[10px] uppercase text-slate-400 font-sans">TV Last</div>
+              <div className="text-[10px] uppercase text-slate-400 font-sans">Last Print</div>
               <div className="font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
                 {formatRegionalPrice(microstructure.topOfBook.last, nativeCur, currency, usdEgp)}
               </div>
@@ -903,7 +1064,7 @@ export const TechnicalAnalysisPage: React.FC = () => {
               </div>
             </div>
             <div>
-              <div className="text-[10px] uppercase text-slate-400 font-sans">TV Tech Rating</div>
+              <div className="text-[10px] uppercase text-slate-400 font-sans">Quant Signal</div>
               <div
                 className={`mt-0.5 font-semibold ${
                   (microstructure.topOfBook.recommendScore ?? 0) >= 0.1
